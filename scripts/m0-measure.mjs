@@ -182,3 +182,4 @@ const allGreen = results.T1.every(r => r.pass) && results.T4.every(r => r.pass) 
 writeFileSync(join(OUT, 'summary.json'), JSON.stringify({ ...summary, allGreen }, null, 2))
 if (!allGreen) { console.error('M0 checks FAILED'); process.exit(1) }
 console.log(`M0 checks all green in ${ENGINE} ${version}`)
+process.exit(0) // the preview server's child process would otherwise keep Node alive

@@ -131,6 +131,7 @@ const SYSTEM_HEIGHT = 150
 const MARGIN = 10
 const MIN_BAR = 150 // a readable minimum width for any bar
 const CHORD_GAP = 10
+const TIE_CLEARANCE = 12 // room above a tied note for its tie arc
 const CHORD_FONT = 'bold 13px Poppins, Arial, sans-serif'
 
 let measureCtx = null
@@ -152,6 +153,7 @@ export function renderScore(el, fixture, { width, ink = '#1a1a1a', scale: scaleO
   const usable = logicalWidth - 2 * MARGIN
   const key = fixture.keySignature
   const { bars, ties } = layoutPieces(fixture)
+  const tiedPieces = new Set(ties.flat())
 
   // Minimum width of each bar's notes, from a throwaway copy.
   const minWidths = bars.map(bar => {
@@ -261,7 +263,9 @@ export function renderScore(el, fixture, { width, ink = '#1a1a1a', scale: scaleO
         for (const p of bar.pieces) {
           if (p.start + p.ticks <= chord.tick || p.start >= nextTick) continue
           const bb = p.vf.getBoundingBox()
-          if (bb) top = Math.min(top, bb.getY())
+          // A tie arc can rise above a tied note's own box (Firefox run 1
+          // found the chord symbol touching it), so leave room for it.
+          if (bb) top = Math.min(top, bb.getY() - (tiedPieces.has(p) ? TIE_CLEARANCE : 0))
         }
         ctx.openGroup('m0chord')
         ctx.setFont('Poppins, Arial, sans-serif', 13, 'bold')
