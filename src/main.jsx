@@ -10,6 +10,7 @@ import { CHORD_MOVES_PATH, DEMO_PATH, UPGRADE_PATH } from './app/sites.js'
 import RouteMeta from './app/RouteMeta.jsx'
 import { shareProLogin } from './app/proLogin.js'
 import { DEMO_FRAME_PARAM, demoSeed } from './demo/demoFrameSeed.js'
+import { MELODY_MOVES_PATH } from './app/releaseState.js'
 
 // Inside the live demo's frame (/demo embeds /?demo-frame), the app runs on a
 // throwaway store seeded with the viewer's theme, and nothing else here runs.
@@ -42,6 +43,13 @@ const RhythmDice = lazy(() => import('./tools/rhythm-dice/RhythmDice'))
 const ChordDice = lazy(() => import('./tools/chord-dice/ChordDice'))
 const DemoPage = lazy(() => import('./demo/DemoPage'))
 const DemoFrame = lazy(() => import('./demo/DemoFrame'))
+// Melody Moves (in development): only when the build flag is exactly "on"
+// (src/app/releaseFlags.js explains the rule). The condition is written out
+// here, not imported, because Vite turns it into a literal only in the file
+// it appears in: that is what drops the lazy import and its chunk from an
+// off build. scripts/scan-melody-moves-off.mjs checks it.
+const MELODY_MOVES_ON = import.meta.env.VITE_MELODY_MOVES === 'on'
+const MelodyMovesPage = MELODY_MOVES_ON ? lazy(() => import('./tools/melody-moves/MelodyMovesPage')) : null
 
 if (demoFrame) ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -70,6 +78,10 @@ else if (!leaving) ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="/tools" element={<MovedTo to="/" />} />
           <Route path="/chordmoves/upgrade" element={<MovedTo to={UPGRADE_PATH} />} />
           <Route path="/demo" element={<MovedTo to={DEMO_PATH} />} />
+          {/* Off (production until M7): /melody-moves and every path below it go to the directory. */}
+          {MELODY_MOVES_ON
+            ? <Route path={`${MELODY_MOVES_PATH}/*`} element={<MelodyMovesPage />} />
+            : <Route path={`${MELODY_MOVES_PATH}/*`} element={<Navigate to="/" replace />} />}
         </Routes>
       </Suspense>
     </BrowserRouter>
