@@ -1,0 +1,32 @@
+# M0 notation feasibility check -- DISPOSABLE PROTOTYPE BRANCH ONLY, never merged.
+# T5 Firefox: runs the M0 checks (T1 counts and beam-within-beat, T4 overlap
+# and scroll at 375/768/1024/1920 px, T6 ink, T7 imports) on all 12 fixtures
+# in Playwright's Firefox, with screenshots of every fixture as artifacts.
+name: M0 Firefox (prototype only)
+
+on:
+  push:
+    branches: [claude/m0-notation-feasibility-vo7f00]
+  workflow_dispatch:
+
+jobs:
+  firefox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps firefox
+      - name: M0 checks in Firefox, all fixtures
+        run: M0_BROWSER=firefox M0_ALL_FIXTURES=1 node scripts/m0-measure.mjs m0-firefox-output
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m0-firefox-results
+          path: m0-firefox-output/
+          if-no-files-found: warn

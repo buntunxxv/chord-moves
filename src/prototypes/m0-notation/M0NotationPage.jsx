@@ -37,6 +37,8 @@ export default function M0NotationPage() {
   const theme = params.get('theme')
   const fixedWidth = Number(params.get('width')) || null
   const scale = Number(params.get('scale')) || null
+  // &ui=off hides the picker, the timing button and the report, for device captures.
+  const showUi = params.get('ui') !== 'off'
   const boxRef = useRef(null)
   const [report, setReport] = useState(null)
   const [timing, setTiming] = useState(null)
@@ -70,6 +72,8 @@ export default function M0NotationPage() {
   const fixture = fixtureById(id)
   return (
     <div style={{ padding: 16, background: 'var(--bg)', color: 'var(--text)', minHeight: '100vh', fontFamily: 'var(--font)' }}>
+      {!showUi && <p style={{ margin: '0 0 8px', fontSize: 13, color: 'var(--text-muted)' }}>M0 prototype · {fixture.id}: {fixture.title}</p>}
+      {showUi && <>
       <p style={{ margin: '0 0 8px', fontWeight: 700 }}>M0 notation prototype (disposable, not a product page)</p>
       <label>
         Fixture{' '}
@@ -84,8 +88,9 @@ export default function M0NotationPage() {
         </pre>
       )}
       <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>{fixture.title}</p>
+      </>}
       <div ref={boxRef} data-testid="score" style={{ width: fixedWidth ?? '100%', overflow: 'hidden' }} />
-      {report && <pre style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }} data-testid="report">{JSON.stringify(report)}</pre>}
+      {showUi && report && <pre style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }} data-testid="report">{JSON.stringify(report)}</pre>}
     </div>
   )
 }

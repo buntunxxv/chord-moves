@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { chromium, firefox } from 'playwright'
 import { FIXTURES } from '../src/prototypes/m0-notation/fixtures.js'
 
 const OUT = process.argv[2] || 'm0-output'
@@ -26,7 +26,13 @@ if (!process.env.M0_BASE) {
   })
 }
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
+// M0_BROWSER=firefox runs the same checks in Playwright's Firefox (T5).
+const ENGINE = process.env.M0_BROWSER === 'firefox' ? 'firefox' : 'chromium'
+const browser = ENGINE === 'firefox'
+  ? await firefox.launch()
+  : await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
+// M0_ALL_FIXTURES=1 runs T4 and T6 on all 12 fixtures instead of F6, F10, F11, F12.
+const LAYOUT_FIXTURES = process.env.M0_ALL_FIXTURES ? FIXTURES.map(f => f.id) : ['F11', 'F12', 'F6', 'F10']
 const results = { T1: [], T2: null, T4: [], T6: [], T7: null }
 
 // Everything we count is read from the SVG VexFlow drew, except accidentals,
@@ -130,7 +136,7 @@ results.T2 = { chromiumFirstMedianMs: nums[0], chromiumEditMedianMs: nums[1], pa
 // T4 and T6: F11 and F12 at every width, both themes.
 for (const w of WIDTHS) {
   for (const theme of ['light', 'dark']) {
-    for (const id of ['F11', 'F12', 'F6', 'F10']) {
+    for (const id of LAYOUT_FIXTURES) {
       const p = await browser.newPage({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 })
       await p.goto(`${BASE}/m0-notation?fixture=${id}&theme=${theme}`)
       await p.waitForFunction(() => window.__m0?.report)
@@ -140,11 +146,13 @@ for (const w of WIDTHS) {
       const fewest = Math.min(...sys.slice(0, -1).concat(sys.length === 1 ? sys : []), ...(sys.at(-1) >= 2 ? [sys.at(-1)] : []))
       const clashes = collisions(d)
       const noScroll = d.scrollWidth <= d.innerWidth && d.svgRight <= d.innerWidth
-      const barsOk = w !== 375 || fewest >= 2
+      // A fixture with fewer than 2 bars (F2, F5) passes when one system holds all of them.
+      const totalBars = sys.reduce((a, b) => a + b, 0)
+      const barsOk = w !== 375 || (totalBars < 2 ? sys.length === 1 : fewest >= 2)
       results.T4.push({ id, width: w, theme, barsPerSystem: sys, noScroll, barsOk, clashes, pass: noScroll && barsOk && clashes.length === 0 })
       const token = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim())
       results.T6.push({ id, width: w, theme, inkMatchesToken: d.headFill === d.tokenRgb, headFill: d.headFill, token })
-      if (id === 'F11' || id === 'F12') await p.screenshot({ path: join(OUT, `T4-${id}-${w}-${theme}.png`), fullPage: true })
+      if (process.env.M0_ALL_FIXTURES || id === 'F11' || id === 'F12') await p.screenshot({ path: join(OUT, `T4-${id}-${w}-${theme}.png`), fullPage: true })
       await p.close()
     }
   }
@@ -156,10 +164,13 @@ const imports = [...src.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1])
 results.T7 = { imports, pass: imports.every(i => i === 'vexflow/bravura') }
 
 writeFileSync(join(OUT, 'results.json'), JSON.stringify(results, null, 2))
+const version = browser.version()
 await browser.close()
 server?.kill()
 
 const summary = {
+  engine: ENGINE,
+  version,
   T1: results.T1.every(r => r.pass) ? 'pass' : results.T1.filter(r => !r.pass),
   T2: results.T2,
   T4: results.T4.every(r => r.pass) ? 'pass' : results.T4.filter(r => !r.pass),
@@ -167,3 +178,7 @@ const summary = {
   T7: results.T7,
 }
 console.log(JSON.stringify(summary, null, 2))
+const allGreen = results.T1.every(r => r.pass) && results.T4.every(r => r.pass) && results.T6.every(r => r.inkMatchesToken) && results.T7.pass
+writeFileSync(join(OUT, 'summary.json'), JSON.stringify({ ...summary, allGreen }, null, 2))
+if (!allGreen) { console.error('M0 checks FAILED'); process.exit(1) }
+console.log(`M0 checks all green in ${ENGINE} ${version}`)
