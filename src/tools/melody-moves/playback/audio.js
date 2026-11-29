@@ -10,7 +10,12 @@
 // Each playback session gets its own synth and click bus. Stop releases
 // every note and mutes both at once, which also silences anything already
 // booked inside the scheduling window (D1-R41). Previews use a separate
-// synth, so a preview never changes what playback books (D1-R41).
+// voice, so a preview never changes what playback books, and Stop stops
+// previews too (playback/player.js).
+//
+// Only public interfaces: Tone's context.rawContext (a standard
+// BaseAudioContext) for the click bus and click voice. Sound already sent
+// into the shared reverb decays naturally after Stop.
 //
 // Nothing here changes how other tools sound: it only creates its own
 // PolySynth (each caller gets one) and its own gain node.
@@ -18,42 +23,48 @@ import * as Tone from 'tone'
 import { createKeysSynth, startAudioContext } from '../../../audio/synth.js'
 import { scheduleClick } from '../../../shared/audio/clickVoices.js'
 import { createPlaybackEngine } from './engine.js'
+import { createPlayer } from './player.js'
 
 // The shared Keys chain (src/audio/synth.js) reaches the speaker later than
-// it is booked: its compressor and limiter are dynamics compressors, each
-// with a fixed look-ahead delay. Measured by offline render in Chromium:
-// 13.4 ms at every pitch from C3 to C7 (scripts/verify-melody-playback.mjs
-// fails if this changes). The click has no such delay, so melody attacks and
-// releases are booked this much early, and both are heard on the grid on one
-// clock (AP 42). The shared chain itself is unchanged.
+// it is booked: its compressor and limiter are dynamics compressors with a
+// look-ahead, and they work in the browser's 128-frame render blocks, so the
+// delay also depends on where an attack falls inside a block. Measured by
+// offline render in Chromium, C3 to C7: on average 13.4 ms at 48 kHz (and at
+// 44.1 kHz), varying by about ±1.5 ms with the block position. The click has
+// no such delay, so melody attacks and releases are booked 13.4 ms early and
+// both are heard on the grid on one clock (AP 42): mean residual about
+// 0.0–0.3 ms, worst about 1.5 ms. The shared chain itself is unchanged.
+// scripts/verify-melody-playback.mjs checks mean and worst at 44.1 and 48 kHz.
+//
+// Provisional (founder decision, 29 Nov): verified in Chromium at 44.1 and
+// 48 kHz only. Safari and other engines need quantitative device timing
+// (PR 4) before this is treated as verified anywhere else.
 export const KEYS_CHAIN_LATENCY_SECONDS = 0.0134
 
 const VELOCITY = 0.8
-const PREVIEW_SECONDS = 0.45
+export const PREVIEW_SECONDS = 0.45
 const MUTE_SECONDS = 0.03
 const DISPOSE_AFTER_MS = 400
 
 const hz = midi => Tone.Frequency(midi, 'midi').toFrequency()
 
 // One session's output: what the engine calls for each booked event.
-export function createSessionOutput(context = Tone.getContext()) {
+// `latencySeconds` is overridable only so the render check can measure the
+// raw chain latency.
+export function createSessionOutput(context = Tone.getContext(), { latencySeconds = KEYS_CHAIN_LATENCY_SECONDS } = {}) {
   const raw = context.rawContext
-  // The click is built on the native context under Tone's wrapper: the same
-  // context and clock, with native gain automation. Through the wrapper, a
-  // click booked just after a stop was still faintly heard (about −44 dB);
-  // natively it is silent (scripts/verify-melody-playback.mjs checks this).
-  const native = raw._nativeContext ?? raw
   const synth = createKeysSynth()
-  const clickBus = native.createGain()
+  const clickBus = raw.createGain()
   clickBus.gain.value = 1
-  clickBus.connect(native.destination)
+  clickBus.connect(raw.destination)
   let stopped = false
   // Never before now: a note booked late still sounds at once.
-  const early = time => Math.max(raw.currentTime, time - KEYS_CHAIN_LATENCY_SECONDS)
+  const latency = latencySeconds
+  const early = time => Math.max(raw.currentTime, time - latency)
   return {
     attack(pitch, time) { if (!stopped) synth.triggerAttack(hz(pitch), early(time), VELOCITY) },
     release(pitch, time) { if (!stopped) synth.triggerRelease(hz(pitch), early(time)) },
-    click(time, level) { if (!stopped) scheduleClick(native, time, level, clickBus) },
+    click(time, level) { if (!stopped) scheduleClick(raw, time, level, clickBus) },
     stopAll(time) {
       if (stopped) return
       stopped = true
@@ -70,39 +81,46 @@ export function createSessionOutput(context = Tone.getContext()) {
   }
 }
 
+// Note previews on their own Keys synth. stopAll releases and mutes every
+// preview at once; the next preview gets a fresh synth.
+export function createPreviewVoice(context = Tone.getContext()) {
+  const raw = context.rawContext
+  let synth = null
+  const latency = KEYS_CHAIN_LATENCY_SECONDS
+  const early = time => Math.max(raw.currentTime, time - latency)
+  return {
+    play(pitch, time) {
+      synth ??= createKeysSynth()
+      synth.triggerAttackRelease(hz(pitch), PREVIEW_SECONDS, early(time), VELOCITY)
+    },
+    stopAll(time) {
+      if (!synth) return
+      const s = synth
+      synth = null
+      s.releaseAll(time)
+      s.volume.cancelScheduledValues(time)
+      s.volume.setValueAtTime(s.volume.value, time)
+      s.volume.linearRampToValueAtTime(-80, time + MUTE_SECONDS)
+      setTimeout(() => s.dispose(), DISPOSE_AFTER_MS)
+    },
+  }
+}
+
+// Where the audio clock is ahead of what reaches the speaker. Used only for
+// the audible playhead; booking always uses the audio clock itself.
+function outputLatency(raw) {
+  const l = raw.outputLatency || raw.baseLatency || 0
+  return l > 0 && l < 0.5 ? l : 0
+}
+
 // The live player for the harness (PR 4).
 export function createMelodyPlayer() {
+  const clock = () => Tone.getContext().currentTime
   const engine = createPlaybackEngine({
-    clock: () => Tone.getContext().currentTime,
+    clock,
     createOutput: () => createSessionOutput(),
+    outputLatency: () => outputLatency(Tone.getContext().rawContext),
   })
-  let previewSynth = null
-
-  // Call inside the gesture (tap, key, Play) that should make sound.
-  async function unlock() {
-    await startAudioContext()
-  }
-
-  async function play(composition, options) {
-    await unlock()
-    engine.play(composition, options)
-  }
-
-  // A placed, selected or re-pitched note, heard at once, playing or not.
-  async function preview(pitch) {
-    await unlock()
-    previewSynth ??= createKeysSynth()
-    previewSynth.triggerAttackRelease(hz(pitch), PREVIEW_SECONDS, Tone.now(), VELOCITY)
-  }
-
-  return {
-    unlock,
-    play,
-    preview,
-    update: c => engine.update(c),
-    setClick: on => engine.setClick(on),
-    stop: () => engine.stop(),
-    position: () => engine.position(),
-    get playing() { return engine.playing },
-  }
+  // Call inside the gesture (tap, key, Play) that should make sound (D1-R42).
+  return createPlayer({ engine, preview: createPreviewVoice(), unlock: () => startAudioContext(), now: clock })
 }

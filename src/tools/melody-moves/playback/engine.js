@@ -10,7 +10,11 @@
 //   update(composition)   after every edit, undo or redo (D1-R39, R40)
 //   setClick(on)
 //   stop()                every sound released at once (D1-R41)
-//   position()            the playhead, for the view
+//   position()            the audible playhead, for the view: the audio
+//                         clock minus the output latency, placed in the
+//                         pass actually sounding
+//   scheduledPosition()   the last booked event (up to 0.1 s ahead), kept
+//                         separate from the audible playhead
 //
 // Sounding notes (D1-R40): a note that is sounding when it is deleted, moved
 // or re-pitched stops at once; one that is shortened stops at its new end, or
@@ -26,6 +30,7 @@ export const START_DELAY_SECONDS = 0.06
 export function createPlaybackEngine({
   clock,
   createOutput,
+  outputLatency = () => 0,
   setIntervalFn,
   clearIntervalFn,
   lookaheadMs = LOOKAHEAD_MS,
@@ -34,8 +39,17 @@ export function createPlaybackEngine({
   let planner = null
   let scheduler = null
   let output = null
+  let lateSkipped = 0
 
+  // Safety net: nothing is ever sounded in the past. An onset or click due
+  // before now is dropped (counted, and tests require zero); a release due
+  // before now happens at once.
   function deliver(e) {
+    const now = clock()
+    if (e.time < now - 0.001) {
+      if (e.kind === 'off') { output.release(e.pitch, now); return }
+      if (e.kind === 'on' || e.kind === 'click') { lateSkipped++; return }
+    }
     if (e.kind === 'on') output.attack(e.pitch, e.time)
     else if (e.kind === 'off') output.release(e.pitch, e.time)
     else if (e.kind === 'click') output.click(e.time, e.level)
@@ -49,7 +63,7 @@ export function createPlaybackEngine({
     scheduler = createLookaheadScheduler({
       clock,
       source: p.source,
-      schedule: e => { p.commit(e); deliver(e) },
+      schedule: e => { p.commit(e); deliver(e); p.prune(clock()) },
       lookaheadMs,
       aheadSeconds,
       ...(setIntervalFn ? { setIntervalFn } : {}),
@@ -90,7 +104,7 @@ export function createPlaybackEngine({
         planner.releaseVoice(v.key, t)
       }
     }
-    planner.pruneVoices(now)
+    planner.prune(now)
   }
 
   function update(composition) {
@@ -118,7 +132,13 @@ export function createPlaybackEngine({
   }
 
   function position() {
-    return planner ? planner.positionAt(clock()) : null
+    return planner ? planner.positionAt(clock() - Math.max(0, outputLatency() || 0)) : null
+  }
+
+  function scheduledPosition() {
+    if (!planner) return null
+    const c = planner.cursor
+    return { abs: c.abs, time: planner.timeOf(c.abs) }
   }
 
   return {
@@ -127,6 +147,8 @@ export function createPlaybackEngine({
     setClick,
     stop,
     position,
+    scheduledPosition,
+    get lateSkipped() { return lateSkipped },
     get playing() { return planner !== null },
     get planner() { return planner },
   }

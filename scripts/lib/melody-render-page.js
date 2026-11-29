@@ -6,13 +6,15 @@
 // events, so the Node side can compare them with grid times.
 import * as Tone from 'tone'
 import { createPlaybackEngine } from '/src/tools/melody-moves/playback/engine.js'
-import { createSessionOutput } from '/src/tools/melody-moves/playback/audio.js'
+import { createPreviewVoice, createSessionOutput } from '/src/tools/melody-moves/playback/audio.js'
+import { createPlayer } from '/src/tools/melody-moves/playback/player.js'
 
-const SAMPLE_RATE = 48000
-
-// opts: { composition, duration, play: { fromBar, countIn, click },
-//         updates: [{ at, composition }], stopAt }
+// opts: { composition, duration, sampleRate, play: { fromBar, countIn, click },
+//         updates: [{ at, composition }], previews: [{ at, pitch }], stopAt }
+// Playback and previews go through the real player (playback/player.js),
+// so Stop takes the same path as in the app.
 export async function render(opts) {
+  const SAMPLE_RATE = opts.sampleRate ?? 48000
   const booked = []
   const buffer = await Tone.Offline(async () => {
     let now = 0
@@ -20,7 +22,7 @@ export async function render(opts) {
     const engine = createPlaybackEngine({
       clock: () => now,
       createOutput: () => {
-        const out = createSessionOutput(Tone.getContext())
+        const out = createSessionOutput(Tone.getContext(), opts.latencySeconds === undefined ? {} : { latencySeconds: opts.latencySeconds })
         return {
           attack: (p, t) => { booked.push({ type: 'on', pitch: p, time: t }); out.attack(p, t) },
           release: (p, t) => { booked.push({ type: 'off', pitch: p, time: t }); out.release(p, t) },
@@ -31,21 +33,29 @@ export async function render(opts) {
       setIntervalFn: fn => { tick = fn; return 1 },
       clearIntervalFn: () => { tick = null },
     })
-    engine.play(opts.composition, opts.play ?? {})
+    const voice = createPreviewVoice(Tone.getContext())
+    const preview = {
+      play: (p, t) => { booked.push({ type: 'preview', pitch: p, time: t }); voice.play(p, t) },
+      stopAll: t => { booked.push({ type: 'previewStop', time: t }); voice.stopAll(t) },
+    }
+    const player = createPlayer({ engine, preview, unlock: async () => {}, now: () => now })
+    if (opts.play !== null) await player.play(opts.composition, opts.play ?? {})
     const updates = [...(opts.updates ?? [])]
+    const previews = [...(opts.previews ?? [])]
+    let stopped = false
     while (now < opts.duration - 0.2) {
       now += 0.025
-      while (updates.length && updates[0].at <= now) engine.update(updates.shift().composition)
-      if (opts.stopAt !== undefined && now >= opts.stopAt && engine.playing) engine.stop()
+      while (updates.length && updates[0].at <= now) player.update(updates.shift().composition)
+      while (previews.length && previews[0].at <= now) await player.preview(previews.shift().pitch)
+      if (opts.stopAt !== undefined && now >= opts.stopAt && !stopped) { stopped = true; player.stop() }
       tick?.()
     }
   }, opts.duration, 1, SAMPLE_RATE)
   const data = buffer.getChannelData(0)
-  return { sampleRate: SAMPLE_RATE, booked, analysis: analyse(data, opts.analyse ?? {}) }
+  return { sampleRate: SAMPLE_RATE, booked, analysis: analyse(data, SAMPLE_RATE, opts.analyse ?? {}) }
 }
 
-function analyse(data, { onsetThreshold = 0.002, onsetGap = 0.02, windows = [], pitchWindows = [], slice = null }) {
-  const sr = SAMPLE_RATE
+function analyse(data, sr, { onsetThreshold = 0.002, onsetGap = 0.02, windows = [], pitchWindows = [], slice = null }) {
   // Click-style onsets: first sample above the threshold after `onsetGap` of quiet.
   const onsets = []
   const gap = Math.round(onsetGap * sr)

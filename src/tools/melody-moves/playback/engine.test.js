@@ -119,8 +119,11 @@ test('tempo change while playing keeps the musical position: no restart, gap or 
   r.runTo(1.3 + 3)
   const ons = r.of(1, 'on')
   // Onset ticks: every quaver once, in order, none missing, none twice.
-  const plan = r.engine.planner
-  const ticks = ons.map(e => Math.round(plan.absAt(e.time)))
+  // Ticks worked out independently: 80 BPM up to the change at 1.3 s (the
+  // last booked event was already past, so the change is anchored at now),
+  // 140 BPM after it, from the position at the change.
+  const tickOf = t => (t <= 1.3 ? (t - T0) / spt(80) : posBefore + (t - 1.3) / spt(140))
+  const ticks = ons.map(e => Math.round(tickOf(e.time) * 1e6) / 1e6)
   ticks.forEach((t, i) => assert.equal(t, i * 6, `onset ${i} at tick ${t}`))
   assert.equal(new Set(ons.map(e => e.time)).size, ons.length, 'no doubled onset')
   // Spacing: 80 BPM before the change, 140 after (once past the booked window).
@@ -372,4 +375,156 @@ test('the playhead follows tempo segments', () => {
   r.runTo(r.now + 0.5) // 12 ticks at 120 BPM
   close(r.engine.position().loopTick, 24, 'continuous through the change')
   assert.equal(swingTick(12, 'straight'), 12)
+})
+
+// ---------- review corrections: audible playhead vs booked position ----------
+
+test('audible playhead around a loop boundary while the next pass is already booked', () => {
+  const r = rig()
+  r.engine.play(melody([[60, 0, 6]], { loopBars: 1, tempo: 60 }), { click: false })
+  const boundary = T0 + 4 // pass 0 ends, pass 1 begins
+  r.runTo(boundary - 0.03) // inside the window: pass 1's start is already booked
+  const booked = r.engine.scheduledPosition()
+  assert.ok(booked.abs >= 48, `next pass booked (cursor at tick ${booked.abs})`)
+  const before = r.engine.position()
+  assert.equal(before.pass, 0, 'still sounding pass 0')
+  close(before.loopTick, 48 - 0.36, 'just before the boundary')
+  r.runTo(boundary + 0.03)
+  const after = r.engine.position()
+  assert.equal(after.pass, 1)
+  close(after.loopTick, 0.36, 'just after the boundary')
+  r.runTo(boundary + 4 - 0.01)
+  assert.equal(r.engine.position().pass, 1)
+  close(r.engine.position().loopTick, 48 - 0.12)
+  assert.equal(r.engine.lateSkipped, 0)
+})
+
+test('audible playhead allows for output latency; the booked position is separate', () => {
+  let now = 0
+  let tick = null
+  const engine = createPlaybackEngine({
+    clock: () => now,
+    createOutput: () => ({ attack() {}, release() {}, click() {}, stopAll() {} }),
+    outputLatency: () => 0.05,
+    setIntervalFn: fn => { tick = fn; return 1 },
+    clearIntervalFn: () => { tick = null },
+  })
+  engine.play(melody([[60, 0, 6]], { loopBars: 1, tempo: 60 }), { click: true })
+  while (now < T0 + 1) { now += 0.025; tick() }
+  close(engine.position().loopTick, (now - 0.05 - T0) * 12, 'audible = clock minus output latency')
+  const booked = engine.scheduledPosition()
+  assert.ok(booked.time <= now + SCHEDULE_AHEAD_SECONDS + 1e-9, 'booked position: the last booked event, within the window')
+  assert.notEqual(booked.abs, engine.position().abs)
+})
+
+// ---------- review corrections: loop shortened behind the actual playhead ----------
+
+// The playhead is in bar 6 of an 8-bar loop; the loop becomes 2 bars.
+function shortenRig({ click, specs }) {
+  const r = rig()
+  let c = melody(specs, { loopBars: 8, tempo: 60 })
+  r.engine.play(c, { click })
+  const editAt = tAt(5 * 48 + 20) // bar 6, beat 2 and a bit
+  r.runTo(editAt)
+  c = { ...c, loopBars: 2, notes: c.notes.filter(n => n.start < 96) }
+  r.engine.update(c)
+  r.runTo(tAt(10 * 48))
+  return { r, editAt }
+}
+
+test('shortened behind the playhead, click off, sparse melody: nothing until the next barline, then bar 1', () => {
+  const { r, editAt } = shortenRig({ click: false, specs: [[60, 0, 6], [62, 60, 6], [67, 300, 6]] })
+  const ons = r.of(1, 'on')
+  assert.ok(ons.every(e => e.time >= e.at - 1e-9), 'nothing booked in the past')
+  const after = ons.filter(e => e.time > editAt)
+  // Next barline after the playhead is tick 288 (bar 7): bar 1 then, 2-bar loop after.
+  assert.deepEqual(after.map(e => Math.round((e.time - T0) * 12)), [288, 288 + 60, 384, 384 + 60, 480])
+  assert.deepEqual(after.map(e => e.pitch), [60, 62, 60, 62, 60])
+  assert.equal(r.engine.lateSkipped, 0)
+  // No burst: no two onsets within 50 ms.
+  for (let i = 1; i < ons.length; i++) assert.ok(ons[i].time - ons[i - 1].time > 0.05)
+})
+
+test('shortened behind the playhead, click on: no beat skipped or doubled, bar 1 accented at the barline', () => {
+  const { r, editAt } = shortenRig({ click: true, specs: [[60, 0, 6]] })
+  const clicks = r.of(1, 'click')
+  clicks.slice(1).forEach((c, i) => close(c.time - clicks[i].time, 1, `beat ${i + 1} a crotchet after the last`))
+  const restart = clicks.find(c => c.time > editAt && c.level === 'accent')
+  close(restart.time, tAt(288), 'accent at the next barline')
+  assert.ok(clicks.every(e => e.time >= e.at - 1e-9))
+  assert.equal(r.engine.lateSkipped, 0)
+})
+
+test('shortened behind the playhead with only empty bars there: no retroactive attacks or bursts', () => {
+  for (const click of [false, true]) {
+    const { r } = shortenRig({ click, specs: [[60, 0, 6]] }) // bars 2-8 empty
+    const ons = r.of(1, 'on').map(e => Math.round((e.time - T0) * 12))
+    assert.deepEqual(ons, [0, 288, 384, 480], `click ${click}`)
+    assert.ok(r.log.every(e => e.type === 'stopAll' || e.time >= e.at - 1e-9))
+    assert.equal(r.engine.lateSkipped, 0)
+  }
+})
+
+test('an empty loop shortened behind the playhead keeps time, and a note added later is heard on time', () => {
+  const r = rig()
+  let c = melody([], { loopBars: 8, tempo: 60 })
+  r.engine.play(c, { click: false })
+  r.runTo(tAt(250))
+  c = { ...c, loopBars: 1 }
+  r.engine.update(c)
+  r.runTo(tAt(260))
+  const waiting = r.engine.position()
+  assert.equal(waiting.overrun, true, 'running on to the barline at 288 before bar 1')
+  assert.equal(waiting.loopTick, 48, 'the playhead waits at the new loop end')
+  r.runTo(tAt(300))
+  assert.equal(r.engine.position().pass, 1)
+  close(r.engine.position().loopTick, 12)
+  c = placeNote(c, { tick: 24, pitch: 64, length: 6 }).composition
+  r.engine.update(c)
+  r.runTo(tAt(340))
+  assert.deepEqual(r.of(1, 'on').map(e => Math.round((e.time - T0) * 12)), [312])
+  assert.equal(r.engine.lateSkipped, 0)
+})
+
+test('shortened just as the next pass is booked: the new loop length applies from that pass', () => {
+  const r = rig()
+  let c = melody([[60, 0, 6], [62, 48, 6]], { loopBars: 2, tempo: 60 })
+  r.engine.play(c, { click: false })
+  r.runTo(tAt(96) - 0.03) // pass 1's start (tick 96) is already booked
+  c = { ...c, loopBars: 1, notes: [c.notes[0]] }
+  r.engine.update(c)
+  r.runTo(tAt(96 + 48 * 3))
+  assert.deepEqual(r.of(1, 'on').map(e => Math.round((e.time - T0) * 12)), [0, 48, 96, 144, 192, 240])
+  assert.deepEqual(r.of(1, 'on').map(e => e.pitch), [60, 62, 60, 60, 60, 60])
+  assert.equal(r.engine.lateSkipped, 0)
+})
+
+// ---------- review corrections: bounded bookkeeping ----------
+
+test('uninterrupted playback keeps bookkeeping bounded (released voices pruned)', () => {
+  const r = rig()
+  const c = melody(Array.from({ length: 16 }, (_, i) => [60 + (i % 7), i * 3, 3]), { loopBars: 1, tempo: 160 })
+  r.engine.play(c, { click: true })
+  const seen = []
+  for (let pass = 0; pass < 300; pass++) {
+    r.runTo(r.now + 4 * 60 / 160)
+    seen.push(r.engine.planner.bookkeeping.voices)
+  }
+  const bk = r.engine.planner.bookkeeping
+  assert.equal(r.of(1, 'on').length >= 300 * 16 - 16, true, 'played 300 passes')
+  assert.ok(Math.max(...seen) <= 24, `voices stay bounded (max ${Math.max(...seen)})`)
+  assert.ok(bk.passes <= 4 && bk.segments <= 2 && bk.freezes <= 1, JSON.stringify(bk))
+})
+
+test('tempo changes during long playback do not accumulate segments', () => {
+  const r = rig()
+  let c = melody([[60, 0, 6]], { loopBars: 1, tempo: 100 })
+  r.engine.play(c, { click: true })
+  for (let i = 0; i < 100; i++) {
+    r.runTo(r.now + 3)
+    c = setTempo(c, 100 + (i % 2) * 20).composition
+    r.engine.update(c)
+  }
+  r.runTo(r.now + 5)
+  assert.ok(r.engine.planner.bookkeeping.segments <= 3, JSON.stringify(r.engine.planner.bookkeeping))
 })

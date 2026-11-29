@@ -45,6 +45,9 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
   let clickOn = click
   let cursor = { abs: firstAbs, rank: -1 } // the last booked event
   let pass = { index: 0, startAbs: 0, startLoopTick } // the pass the cursor is in
+  // Recent committed passes, so the audible playhead can be placed in a pass
+  // that is still sounding after the next one has been booked.
+  let passHistory = [pass]
   const voices = new Map() // key -> { key, noteId, pitch, loopStart, onAbs, onTime, offAbs, offCommitted, offTime }
   let voiceSeq = 0
 
@@ -72,9 +75,11 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
   const melodyFor = a => (freezes.find(f => a < f.untilAbs)?.composition ?? current)
 
   // Where a pass ends. If the loop was shortened behind the playhead, the
-  // pass ends at the next barline, and the loop restarts from bar 1.
+  // pass ends at the next barline after the actual playhead (forcedEnd, set
+  // in setComposition), and the loop restarts from bar 1.
   function passEnd(p, isCommitted) {
     const L = loopEnd(current)
+    if (isCommitted && p.forcedEnd !== undefined) return p.forcedEnd
     let end = Math.max(p.startAbs, p.startAbs + (L - p.startLoopTick))
     if (isCommitted && end < cursor.abs) {
       const bar = Math.ceil(cursor.abs / TICKS_PER_BAR) * TICKS_PER_BAR
@@ -133,7 +138,11 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
   function commit(e) {
     if (e.abs >= 0) {
       const p = passContaining(e.abs)
-      pass = { index: p.index, startAbs: p.startAbs, startLoopTick: p.startLoopTick }
+      if (p.index !== pass.index) {
+        pass = { index: p.index, startAbs: p.startAbs, startLoopTick: p.startLoopTick }
+        passHistory.push(pass)
+        if (passHistory.length > 4) passHistory = passHistory.slice(-4)
+      }
     }
     cursor = { abs: e.abs, rank: e.rank }
     freezes = freezes.filter(f => f.untilAbs > cursor.abs)
@@ -169,7 +178,24 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
       if (last.abs === at) segments[segments.length - 1] = seg
       else segments.push(seg)
     }
+    const loopChanged = loopEnd(next) !== loopEnd(current)
     current = next
+    if (loopChanged) {
+      // Decide against where playback really is (the playhead now), not only
+      // the last booked event: with the click off and empty bars, the last
+      // booked event can be far behind the playhead. If the committed pass's
+      // new end is behind both, it ends at the next barline after them, so
+      // nothing is booked in the past (no retroactive attacks or bursts).
+      delete pass.forcedEnd
+      const playAbs = absAt(now)
+      const pos = Math.max(cursor.abs, playAbs)
+      const end = passEnd(pass, false)
+      if (end < pos) {
+        let bar = Math.ceil(pos / TICKS_PER_BAR) * TICKS_PER_BAR
+        if (bar < playAbs || (bar === cursor.abs && cursor.rank >= RANK.pass)) bar += TICKS_PER_BAR
+        pass.forcedEnd = bar
+      }
+    }
   }
 
   function releaseVoice(key, time) {
@@ -182,17 +208,31 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
     if (v && !v.offCommitted) v.offAbs = offAbs
   }
 
-  function pruneVoices(now) {
+  // Bounded bookkeeping during uninterrupted playback: released voices,
+  // superseded tempo segments and freezes are dropped once they are behind
+  // the playhead. Called for every booked event.
+  function prune(now) {
     for (const [k, v] of voices) if (v.offCommitted && v.offTime < now - 1) voices.delete(k)
+    while (segments.length > 1 && segments[1].time <= now - 2 && segments[1].abs <= cursor.abs) segments.shift()
   }
 
   // Where playback is at audio time t: absolute tick (fractional), whether in
   // the count-in, and the loop tick and pass.
+  // Uses the committed pass history, so a time in a pass that is still
+  // sounding is placed there even when the next pass is already booked.
   function positionAt(t) {
     const abs = absAt(t)
     if (abs < 0) return { abs, countIn: true, pass: null, loopTick: null }
-    const p = passContaining(Math.floor(abs))
-    return { abs, countIn: false, pass: p.index, loopTick: p.startLoopTick + (abs - p.startAbs) }
+    const a = Math.floor(abs)
+    let p
+    if (a >= pass.startAbs) p = passContaining(a)
+    else p = [...passHistory].reverse().find(h => h.startAbs <= a) ?? passHistory[0]
+    const loopTick = p.startLoopTick + (abs - p.startAbs)
+    // After the loop is shortened behind the playhead, playback runs on to
+    // the next barline before bar 1: the playhead waits at the loop end.
+    const L = loopEnd(current)
+    if (loopTick > L) return { abs, countIn: false, pass: p.index, loopTick: L, overrun: true }
+    return { abs, countIn: false, pass: p.index, loopTick }
   }
 
   return {
@@ -205,8 +245,9 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
     positionAt,
     releaseVoice,
     setVoiceOff,
-    pruneVoices,
+    prune,
     get voices() { return [...voices.values()] },
+    get bookkeeping() { return { voices: voices.size, segments: segments.length, freezes: freezes.length, passes: passHistory.length } },
     get cursor() { return { ...cursor } },
     get composition() { return current },
     findNote: id => findNote(current, id),

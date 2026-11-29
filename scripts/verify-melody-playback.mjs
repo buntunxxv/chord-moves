@@ -98,12 +98,14 @@ const ms = s => (s * 1000).toFixed(3)
 try {
   // ---------- 1. Melody onsets: 8 bars at 160 BPM, straight and swung ----------
   const feels = [
-    ['straight', [0, 6, 12, 18, 24, 30, 36, 42]],
-    ['swung-quavers', [0, 6, 12, 18, 24, 30, 36, 42]],
-    ['swung-semiquavers', Array.from({ length: 16 }, (_, i) => i * 3)],
+    ['straight', [0, 6, 12, 18, 24, 30, 36, 42], 48000],
+    ['swung-quavers', [0, 6, 12, 18, 24, 30, 36, 42], 48000],
+    ['swung-semiquavers', Array.from({ length: 16 }, (_, i) => i * 3), 48000],
+    ['straight', [0, 6, 12, 18, 24, 30, 36, 42], 44100],
   ]
-  for (const [feel, positions] of feels) {
+  for (const [feel, positions, sampleRate] of feels) {
     const jobs = positions.map((pos, g) => ({
+      sampleRate,
       composition: comp(Array.from({ length: BARS }, (_, b) => ({ pitch: 57 + ((b * 5 + g * 3) % 32), start: b * 48 + pos, length: 3 })), { feel }),
       duration: T0 + BARS * 48 * spt(BPM) + 0.4,
       play: { click: false },
@@ -124,8 +126,8 @@ try {
     })
     const worst = errors.reduce((m, e) => (Math.abs(e) > Math.abs(m) ? e : m), 0)
     const mean = errors.length ? errors.reduce((a, b) => a + b, 0) / errors.length : NaN
-    check(`Melody, ${feel}: ${errors.length} onsets over ${BARS} bars at ${BPM} BPM within ±${TOL_MS} ms`, bookedOff === 0 && errors.length === positions.length * BARS && errors.every(e => Math.abs(e) <= TOL_MS), `worst ${worst.toFixed(3)} ms, mean ${mean.toFixed(3)} ms`)
-    report.push({ check: `melody ${feel}`, onsets: errors.length, worstMs: +worst.toFixed(3), meanMs: +mean.toFixed(3) })
+    check(`Melody, ${feel}, ${sampleRate / 1000} kHz: ${errors.length} onsets over ${BARS} bars at ${BPM} BPM within ±${TOL_MS} ms`, bookedOff === 0 && errors.length === positions.length * BARS && errors.every(e => Math.abs(e) <= TOL_MS) && Math.abs(mean) <= 0.5, `worst ${worst.toFixed(3)} ms, mean ${mean.toFixed(3)} ms`)
+    report.push({ check: `melody ${feel} ${sampleRate}`, onsets: errors.length, worstMs: +worst.toFixed(3), meanMs: +mean.toFixed(3) })
   }
 
   // ---------- 2. Clicks: 8 bars at 160 BPM, straight and swung, with count-in ----------
@@ -149,12 +151,36 @@ try {
   })
 
   // ---------- 3. Keys chain latency is still what audio.js allows for ----------
-  const latencyJobs = [48, 60, 96].map(pitch => ({ composition: comp([{ pitch, start: 0, length: 12 }], { loopBars: 1, tempo: 120 }), duration: 1.4, play: { click: false } }))
-  const latency = await runAll(latencyJobs)
-  latency.forEach((r, k) => {
-    const err = r.analysis.onsets[0] - T0
-    check(`Keys chain latency allowed for, MIDI ${latencyJobs[k].composition.notes[0].pitch}: heard on the grid`, Math.abs(err) * 1000 <= 1, `${ms(err)} ms`)
-  })
+  // The chain's delay depends on where an attack falls in the 128-frame
+  // render block, so it is judged over many onsets at varied block positions:
+  // 16 notes a bar apart, at a step that walks through the block, for C3, C4
+  // and C7, at 44.1 and 48 kHz. Raw (uncompensated) delay is measured too.
+  {
+    const phaseNotes = pitch => Array.from({ length: 16 }, (_, b) => ({ pitch, start: b * 48 + (b % 4) * 3, length: 3 }))
+    const jobs = []
+    for (const sampleRate of [44100, 48000]) for (const pitch of [48, 60, 96]) for (const raw of [false, true]) {
+      jobs.push({ sampleRate, pitch, raw, composition: comp(phaseNotes(pitch), { loopBars: 8, tempo: 97 }), duration: T0 + 8 * 48 * spt(97) + 0.3, play: { click: false }, analyse: { onsetThreshold: 0.002, onsetGap: 0.3 }, ...(raw ? { latencySeconds: 0 } : {}) })
+    }
+    // 8-bar loop holds 8 of the 16 notes; that is enough phases per job.
+    const results = await runAll(jobs)
+    const rows = {}
+    results.forEach((r, k) => {
+      const j = jobs[k]
+      const ons = r.booked.filter(e => e.type === 'on' && e.time < T0 + 8 * 48 * spt(97))
+      const heard = r.analysis.onsets.slice(0, ons.length)
+      const res = heard.map((t, i) => (t - ons[i].time) * 1000)
+      const mean = res.reduce((a, b) => a + b, 0) / res.length
+      const worst = res.reduce((m, e) => (Math.abs(e) > Math.abs(m) ? e : m), 0)
+      const key = `${j.sampleRate / 1000} kHz, MIDI ${j.pitch}`
+      rows[key] ??= {}
+      rows[key][j.raw ? 'raw' : 'comp'] = { n: res.length, mean, worst, min: Math.min(...res), max: Math.max(...res) }
+    })
+    for (const [key, row] of Object.entries(rows)) {
+      const { raw, comp: c } = row
+      check(`Keys chain latency allowed for, ${key}: mean on the grid, worst within ±${TOL_MS} ms`, c.n >= 8 && Math.abs(c.mean) <= 0.5 && Math.abs(c.worst) <= TOL_MS, `raw delay ${raw.min.toFixed(2)}–${raw.max.toFixed(2)} ms (mean ${raw.mean.toFixed(2)}); after compensation mean ${c.mean.toFixed(2)} ms, worst ${c.worst.toFixed(2)} ms, ${c.n} onsets`)
+      report.push({ check: `latency ${key}`, rawMinMs: +raw.min.toFixed(2), rawMaxMs: +raw.max.toFixed(2), rawMeanMs: +raw.mean.toFixed(2), meanMs: +c.mean.toFixed(2), worstMs: +c.worst.toFixed(2) })
+    }
+  }
 
   // ---------- 4. Tempo changed during playback (clicks) ----------
   {
@@ -225,6 +251,43 @@ try {
     check('Stop: all sound released at once, far faster than a note\'s own release', dropDb <= -18 && dropDb < releaseDb - 15, `${dropDb.toFixed(1)} dB at 35–85 ms after stop; an ordinary release is ${releaseDb.toFixed(1)} dB at the same point`)
     check('Stop: silent once the shared effects tail has gone (0.8–1.3 s after stop)', late < 1e-4, `RMS ${late.toExponential(1)}`)
     report.push({ check: 'stop', dropDbAt35ms: +dropDb.toFixed(1), ordinaryReleaseDbAt35ms: +releaseDb.toFixed(1), clickAddsRms: clickAdds, rmsAfter800ms: late })
+  }
+
+  {
+    // Stop also stops a preview that is still sounding (D1-R41). No playback.
+    const sr = 48000
+    const at = 1.0
+    const stopAt = 1.1
+    const job = stop => ({ composition: comp([]), play: null, duration: 2.6, previews: [{ at, pitch: 67 }], ...(stop ? { stopAt } : {}), analyse: { slice: [0, 2.6] } })
+    const [stopped, free] = await runAll([job(true), job(false)])
+    const stopTime = stopped.booked.find(e => e.type === 'previewStop')?.time
+    const rms = (x, a, b) => { let q = 0; const i0 = Math.floor(a * sr); const i1 = Math.floor(b * sr); for (let i = i0; i < i1; i++) q += x[i] * x[i]; return Math.sqrt(q / (i1 - i0)) }
+    const sx = stopped.analysis.samples
+    const fx = free.analysis.samples
+    const before = rms(sx, stopTime - 0.06, stopTime - 0.01)
+    const stoppedLevel = rms(sx, stopTime + 0.035, stopTime + 0.085)
+    const freeLevel = rms(fx, stopTime + 0.035, stopTime + 0.085)
+    const vsBefore = 20 * Math.log10(stoppedLevel / before)
+    const vsFree = 20 * Math.log10(stoppedLevel / freeLevel)
+    check('Stop also stops a sounding preview at once', stopTime !== undefined && vsBefore <= -18 && vsFree <= -15, `${vsBefore.toFixed(1)} dB vs before stop, ${vsFree.toFixed(1)} dB vs the same preview not stopped`)
+    report.push({ check: 'preview stop', dbVsBefore: +vsBefore.toFixed(1), dbVsUnstopped: +vsFree.toFixed(1) })
+  }
+
+  {
+    // Loop shortened behind the actual playhead, click off, sparse melody
+    // with empty bars: 8 bars -> 2 while in bar 6. Nothing may sound until the
+    // next barline (bar 7), then bar 1: no retroactive attacks, no burst.
+    const c = comp([{ pitch: 60, start: 0, length: 6 }, { pitch: 64, start: 60, length: 6 }], { loopBars: 8, tempo: 120 })
+    const editTick = 5 * 48 + 20
+    const at = T0 + editTick * spt(120)
+    const shorter = { ...c, loopBars: 2 }
+    const [r] = await runAll([{ composition: c, duration: T0 + 400 * spt(120), play: { click: false }, updates: [{ at, composition: shorter }], analyse: { onsetThreshold: 0.002, onsetGap: 0.3 } }])
+    const heard = r.analysis.onsets
+    const after = heard.filter(t => t > at)
+    const wantAfter = [288, 348, 384].map(t => T0 + t * spt(120))
+    const errs = after.map((t, i) => (t - wantAfter[i]) * 1000)
+    const booked = r.booked.filter(e => e.type === 'on' && e.time > at)
+    check('Loop shortened behind the playhead (click off, empty bars): silent until the next barline, then bar 1 on time', after.length === wantAfter.length && errs.every(e => Math.abs(e) <= TOL_MS) && booked.length === wantAfter.length, `onsets after the edit at ticks ${after.map(t => Math.round((t - T0) / spt(120))).join(', ')}; worst ${errs.length ? Math.max(...errs.map(Math.abs)).toFixed(3) : 'n/a'} ms`)
   }
 
   // ---------- 6. Range ends audible through the Keys synth (C3, C4, C7) ----------

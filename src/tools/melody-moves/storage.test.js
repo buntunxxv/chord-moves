@@ -12,7 +12,7 @@ function fakeBackend(seed = {}, faults = {}) {
   return {
     data,
     writes,
-    available: () => !faults.unavailable,
+    persistence: () => (faults.unavailable ? 'none' : faults.temporary ? 'temporary' : 'device'),
     read(key) {
       if (faults.unavailable) return { ok: false, reason: 'unavailable' }
       if (faults.readThrows?.(key)) return { ok: false, reason: 'failed' }
@@ -74,7 +74,49 @@ test('storage that throws on read: not saved, reason given', () => {
   const store = createMelodyStore({ backend: fakeBackend({}, { readThrows: () => true }) })
   const l = store.load()
   assert.equal(l.status.state, 'not-saved')
-  assert.equal(l.status.reason, 'failed')
+  assert.equal(l.status.reason, 'read-failed')
+  assert.equal(l.status.offerMidiExport, true)
+})
+
+test('R45 regression: the first read of the main key fails but writing works: autosave never overwrites it', () => {
+  // Something is stored that cannot be read this time (a transient failure,
+  // or data the browser refuses to hand back). It may be the author's melody.
+  const existing = serialise(melody())
+  const b = fakeBackend({ [MAIN_KEY]: existing }, { readThrows: k => k === MAIN_KEY })
+  const store = createMelodyStore({ backend: b })
+  const l = store.load()
+  assert.equal(l.composition, null)
+  assert.equal(l.status.reason, 'read-failed')
+  for (let i = 0; i < 5; i++) {
+    const st = store.save(melody())
+    assert.equal(st.state, 'not-saved')
+    assert.equal(st.reason, 'read-failed')
+    assert.equal(st.offerMidiExport, true)
+  }
+  assert.ok(!b.writes.includes(MAIN_KEY), 'nothing ever written to the main key')
+  assert.equal(b.data.get(MAIN_KEY), existing, 'the stored data is exactly as it was')
+  assert.equal(store.locked, true)
+})
+
+test('nothing is saved before load() has looked at what is already there', () => {
+  const b = fakeBackend({ [MAIN_KEY]: 'garbage' })
+  const store = createMelodyStore({ backend: b })
+  const st = store.save(melody())
+  assert.equal(st.state, 'not-saved')
+  assert.equal(st.reason, 'not-loaded')
+  assert.equal(b.writes.length, 0)
+})
+
+test('storage that lasts only for the visit is never presented as saved on the device', () => {
+  const b = fakeBackend({}, { temporary: true })
+  const store = createMelodyStore({ backend: b })
+  assert.equal(store.load().status.reason, 'temporary')
+  const st = store.save(melody())
+  assert.equal(st.state, 'not-saved')
+  assert.equal(st.reason, 'temporary')
+  assert.doesNotMatch(st.message, /^Saved/)
+  assert.equal(st.offerMidiExport, true)
+  assert.equal(b.writes.length, 0)
 })
 
 test('a failed write and a quota-exceeded write never say saved', () => {
@@ -194,7 +236,7 @@ test('serialise / parseStored round-trip, and version rules', () => {
 const BANNED = /\b(correct|incorrect|wrong|best|should|avoid|mistake|error|better)\b/i
 test('AP 32: status and notice messages use none of the banned words', () => {
   const msgs = []
-  for (const faults of [{}, { unavailable: true }, { quota: () => true }, { writeFails: () => true }, { readBack: (k, v) => v + 'x' }]) {
+  for (const faults of [{}, { unavailable: true }, { temporary: true }, { readThrows: () => true }, { quota: () => true }, { writeFails: () => true }, { readBack: (k, v) => v + 'x' }]) {
     const s = createMelodyStore({ backend: fakeBackend({ [MAIN_KEY]: 'garbage' }, faults), now: fixedNow })
     const l = s.load()
     msgs.push(l.status.message, l.notice?.message, s.save(melody()).message)

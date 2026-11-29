@@ -10,6 +10,13 @@
 //     reason, offering MIDI export. Memory is never counted as the device.
 //   - Restored data is validated before use: shape, then the core invariant
 //     (checkInvariant). Malformed data is never loaded.
+//   - Only real device storage counts. The live demo's sandbox (or any store
+//     that lasts only for the visit) is never presented as saved on the
+//     device.
+//   - If the main key cannot be read at start, whatever is there may be the
+//     author's melody: nothing is written to the main key for the rest of
+//     the session (D1-R45 applies: unreadable data is never overwritten).
+//   - Nothing is saved before load() has looked at what is already there.
 //   - Corrupted, unreadable, unknown-version or newer-version data is copied
 //     to a new recovery key and the copy is read back and verified before
 //     anything else is written; only then does a new melody start, with the
@@ -27,8 +34,10 @@ export const RECOVERY_PREFIX = STORAGE_PREFIX + 'recovery.'
 export const FORMAT = 'kynda-melody-moves'
 export const VERSION = 1
 
+// persistence(): 'device' (localStorage), 'temporary' (the demo sandbox:
+// lasts only for the visit) or 'none' (blocked).
 export const deviceBackend = {
-  available: () => storageBacking() !== 'none',
+  persistence: () => ({ device: 'device', sandbox: 'temporary' })[storageBacking()] ?? 'none',
   read: key => readChecked(key),
   write: (key, value) => writeChecked(key, value),
 }
@@ -38,6 +47,9 @@ const MESSAGES = {
   saving: 'Saving…',
   empty: 'Not saved yet',
   unavailable: 'Not saved: this browser is not letting Melody Moves keep anything on this device. Export MIDI to keep your melody.',
+  temporary: 'Not saved on this device: storage here lasts only for this visit. Export MIDI to keep your melody.',
+  'read-failed': 'Not saved: Melody Moves could not read what is already saved on this device, so nothing new is saved over it. Export MIDI to keep your melody.',
+  'not-loaded': 'Not saved yet: Melody Moves has not checked this device for an earlier melody.',
   quota: 'Not saved: this device has no room left for Melody Moves. Export MIDI to keep your melody.',
   failed: 'Not saved: the last save did not reach this device. Export MIDI to keep your melody.',
   verify: 'Not saved: the saved copy did not read back the same. Export MIDI to keep your melody.',
@@ -105,7 +117,9 @@ export function parseStored(raw) {
 export function createMelodyStore({ backend = deviceBackend, now = () => new Date() } = {}) {
   let current = status('empty')
   let locked = false // D1-R45: unreadable data kept; nothing is written to the main key
+  let loaded = false
   let lastSaved = null
+  const persistence = () => (backend.persistence ? backend.persistence() : backend.available() ? 'device' : 'none')
 
   // Copies `raw` to a fresh recovery key and verifies it. Returns the key or null.
   function keepRecoveryCopy(raw) {
@@ -126,13 +140,17 @@ export function createMelodyStore({ backend = deviceBackend, now = () => new Dat
   //   composition: the restored melody, or null (start a new one)
   //   notice: null, or { kind: 'recovered', key, message }, or { kind: 'kept', message }
   function load() {
-    if (!backend.available()) {
-      current = status('not-saved', 'unavailable')
+    loaded = true
+    const kind = persistence()
+    if (kind !== 'device') {
+      current = status('not-saved', kind === 'temporary' ? 'temporary' : 'unavailable')
       return { composition: null, status: current, notice: null }
     }
     const got = backend.read(MAIN_KEY)
     if (!got.ok) {
-      current = status('not-saved', got.reason === 'unavailable' ? 'unavailable' : 'failed')
+      // Something may be there that could not be read: keep it untouched.
+      locked = true
+      current = status('not-saved', 'read-failed')
       return { composition: null, status: current, notice: null }
     }
     if (got.value === null) {
@@ -161,11 +179,13 @@ export function createMelodyStore({ backend = deviceBackend, now = () => new Dat
 
   // Autosave after every completed action. Returns the new status.
   function save(composition) {
+    if (!loaded) return (current = status('not-saved', 'not-loaded'))
     if (locked) return current
+    const kind = persistence()
+    if (kind !== 'device') return (current = status('not-saved', kind === 'temporary' ? 'temporary' : 'unavailable'))
     const raw = serialise(composition)
     if (raw === lastSaved && current.state === 'saved') return current
     current = status('saving')
-    if (!backend.available()) return (current = status('not-saved', 'unavailable'))
     const w = backend.write(MAIN_KEY, raw)
     if (!w.ok) return (current = status('not-saved', w.reason === 'quota' ? 'quota' : w.reason === 'unavailable' ? 'unavailable' : 'failed'))
     const back = backend.read(MAIN_KEY)
