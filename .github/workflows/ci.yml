@@ -19,6 +19,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # Melody Moves core (M1 PR 2): its tests in plain Node with no DOM or
+      # browser globals (AP 83), then the import scan (AC-33). Includes the
+      # randomised undo/redo runs (AP 79).
+      - run: npm run test:melody-core
       # Production build: VITE_MELODY_MOVES unset, so Melody Moves is off.
       - run: npm run build
       # Release safety (AP 68): the off build holds no Melody Moves code.
