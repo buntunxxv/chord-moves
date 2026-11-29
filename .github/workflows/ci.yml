@@ -37,6 +37,11 @@ jobs:
       # Rhythm Dice: renders 64 bars at 160 BPM through the lookahead
       # scheduler offline and checks every click is within +/-2 ms of the grid.
       - run: npm run test:clicks
+      # Melody Moves playback (M1 PR 3), rendered offline through the real
+      # scheduler, Keys synth and click: melody and click onsets within
+      # +/-2 ms over 8 bars at 160 BPM straight and swung, tempo change while
+      # playing, sustained notes, loop end, stop, and C3/C7 audible.
+      - run: npm run test:melody-playback
       # Rhythm Dice and Chord Dice are one screen: no scrolling or cut-off
       # content on any iPad size (both orientations) or an iPhone, in every view.
       - run: npm run test:layout
