@@ -135,6 +135,12 @@ export function createPlaybackEngine({
     return planner ? planner.positionAt(clock() - Math.max(0, outputLatency() || 0)) : null
   }
 
+  // When absolute tick `abs` of the current playback is (or was) booked to
+  // sound, on the audio clock. Tick 0 is the first bar played.
+  function timeOfTick(abs) {
+    return planner ? planner.timeOf(abs) : null
+  }
+
   function scheduledPosition() {
     if (!planner) return null
     const c = planner.cursor
@@ -148,6 +154,7 @@ export function createPlaybackEngine({
     stop,
     position,
     scheduledPosition,
+    timeOfTick,
     get lateSkipped() { return lateSkipped },
     get playing() { return planner !== null },
     get planner() { return planner },

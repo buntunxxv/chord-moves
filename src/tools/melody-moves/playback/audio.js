@@ -122,5 +122,13 @@ export function createMelodyPlayer() {
     outputLatency: () => outputLatency(Tone.getContext().rawContext),
   })
   // Call inside the gesture (tap, key, Play) that should make sound (D1-R42).
-  return createPlayer({ engine, preview: createPreviewVoice(), unlock: () => startAudioContext(), now: clock })
+  const player = createPlayer({ engine, preview: createPreviewVoice(), unlock: () => startAudioContext(), now: clock })
+  return {
+    ...player,
+    get playing() { return engine.playing },
+    // The audio-clock time now reaching the speaker: what a tap is heard
+    // against (rhythm-first entry, D1-R20, R22).
+    audibleNow: () => clock() - outputLatency(Tone.getContext().rawContext),
+    timeOfTick: abs => engine.timeOfTick(abs),
+  }
 }

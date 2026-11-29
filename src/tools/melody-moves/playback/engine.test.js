@@ -528,3 +528,13 @@ test('tempo changes during long playback do not accumulate segments', () => {
   r.runTo(r.now + 5)
   assert.ok(r.engine.planner.bookkeeping.segments <= 3, JSON.stringify(r.engine.planner.bookkeeping))
 })
+
+test('timeOfTick gives the booked time of an absolute tick (for rhythm-first taps)', () => {
+  const r = rig()
+  r.engine.play(melody([], { loopBars: 1, tempo: 60 }), { countIn: true, click: false })
+  close(r.engine.timeOfTick(-48), T0, 'count-in starts at the first booked time')
+  close(r.engine.timeOfTick(0), T0 + 4, 'tick 0 after the count-in bar')
+  close(r.engine.timeOfTick(48), T0 + 8)
+  r.engine.stop()
+  assert.equal(r.engine.timeOfTick(0), null)
+})

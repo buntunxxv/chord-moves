@@ -56,6 +56,11 @@ jobs:
       - run: VITE_MELODY_MOVES=on npx vite build --outDir dist-melody-on
       - run: node scripts/scan-melody-moves-off.mjs dist-melody-on --expect-present
       - run: npm run test:release-on
+      # Melody Moves developer harness (M1 PR 4) on the same on build: phone
+      # (touch), iPad and desktop (mouse, keyboard): D1 sizes, tap vs scroll,
+      # hit-testing, every edit, confirmations in the page, saving, rotation,
+      # playback, rhythm first, giving pitches, export, timing check.
+      - run: npm run test:melody-harness
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
