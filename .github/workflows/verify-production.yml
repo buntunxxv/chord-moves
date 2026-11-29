@@ -1,0 +1,63 @@
+# Post-deployment production check (Melody Moves M1 PR 1; AC-36, AP 68, AP 84).
+#
+# Vercel reports each deployment to GitHub as a deployment (creator
+# vercel[bot], environment "Production" or "Preview"; verified 28 Nov 2026).
+# When a Production deployment succeeds, this builds the same commit the way
+# production does (VITE_MELODY_MOVES unset), waits until
+# tools.kyndalearning.co.uk serves that exact entry bundle, then checks every
+# existing tool and that Melody Moves matches release-state.json.
+# A failure is a failed run here. Run it by hand from the Actions tab too.
+name: Verify production
+
+on:
+  deployment_status:
+  workflow_dispatch:
+
+concurrency:
+  group: verify-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  deployments: read
+
+jobs:
+  verify:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' &&
+       github.event.deployment.environment == 'Production')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.deployment.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the deployed commit as production does
+        run: npm run build
+        env:
+          VITE_MELODY_MOVES: ''
+      - name: Expected entry bundle
+        id: entry
+        run: echo "name=$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' dist/index.html | head -1 | sed 's#assets/##')" >> "$GITHUB_OUTPUT"
+      - run: npx playwright install --with-deps chromium
+      - name: Check production
+        run: node scripts/verify-production.mjs
+        env:
+          BASE: https://tools.kyndalearning.co.uk
+          EXPECT_ENTRY: ${{ steps.entry.outputs.name }}
+      # Previews must stay behind Vercel Authentication: the newest Preview
+      # deployment and the stable branch alias for main must refuse a visitor
+      # without a Vercel login.
+      - name: Previews refuse visitors without a Vercel login
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/${{ github.repository }}/deployments?environment=Preview&per_page=1" --jq '.[0].id')
+          preview=$(gh api "repos/${{ github.repository }}/deployments/$id/statuses" --jq '[.[] | select(.state=="success")][0].environment_url')
+          PREVIEW_URLS="$preview https://chord-moves-git-main-kyndaltd.vercel.app/" node scripts/verify-preview-protected.mjs

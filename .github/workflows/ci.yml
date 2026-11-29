@@ -19,7 +19,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # Production build: VITE_MELODY_MOVES unset, so Melody Moves is off.
       - run: npm run build
+      # Release safety (AP 68): the off build holds no Melody Moves code.
+      - run: node scripts/scan-melody-moves-off.mjs dist
       - run: npx playwright install --with-deps chromium
       # Forced-dark and blocked-storage rendering on every route; see the
       # header of scripts/verify-theme-rendering.mjs for what it proves.
@@ -36,6 +39,14 @@ jobs:
       # Chord Dice end to end: from the name, from the sound (nothing gives
       # the chord away while listening), keep, reload and reveal.
       - run: npm run test:chord-dice
+      # Release safety (AP 68): off -- /melody-moves and every path below go
+      # to /, no directory entry, every existing page renders; other paths as before.
+      - run: npm run test:release-off
+      # On build (as on previews): the scan must find Melody Moves (so the scan
+      # can fail), and a smoke test loads the route and every existing page.
+      - run: VITE_MELODY_MOVES=on npx vite build --outDir dist-melody-on
+      - run: node scripts/scan-melody-moves-off.mjs dist-melody-on --expect-present
+      - run: npm run test:release-on
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

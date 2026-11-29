@@ -1,0 +1,6 @@
+{
+  "_comment": "Intended production state of features behind release flags (AP 84). The post-deployment check (scripts/verify-production.mjs) fails if production does not match. Melody Moves stays off until M7; changing it is part of M7.",
+  "melodyMoves": {
+    "production": "off"
+  }
+}
