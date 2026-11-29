@@ -62,7 +62,17 @@ export function createLookaheadScheduler({
     timer = null
   }
 
-  return { start, stop, pump, get running() { return timer !== null } }
+  // Addition for Melody Moves (M1 PR 3): forget the one event read ahead of
+  // the horizon, so the next pump asks the source again. A source whose
+  // material can change while playing (an edit, a tempo change) calls this
+  // so nothing stale is booked. Nothing booked already is touched, and
+  // callers that never use it behave exactly as before.
+  function discardPending() {
+    pending = null
+    finished = false
+  }
+
+  return { start, stop, pump, discardPending, get running() { return timer !== null } }
 }
 
 // Grid time of every click: `count` clicks, `interval` seconds apart, from
