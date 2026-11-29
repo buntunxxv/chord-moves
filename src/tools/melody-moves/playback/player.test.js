@@ -125,3 +125,15 @@ test('Stop between two pending requests: only the request made after it survives
   assert.deepEqual([await first, await second, await third], [false, false, true])
   assert.deepEqual(r.sounded(), [['play', '3']])
 })
+
+// ---------- unlock inside the gesture (PR 4 correction) ----------
+
+test('play() and preview() call unlock synchronously, inside the gesture, before any await', () => {
+  let calls = 0
+  const engine = { playing: false, play() {}, stop() {}, update() {}, setClick() {}, position: () => null, scheduledPosition: () => null }
+  const player = createPlayer({ engine, preview: { play() {}, stopAll() {} }, unlock: () => { calls++; return new Promise(() => {}) }, now: () => 0 })
+  player.preview(60)
+  assert.equal(calls, 1, 'preview: unlock already called before returning')
+  player.play({}, {})
+  assert.equal(calls, 2, 'play: unlock already called before returning')
+})

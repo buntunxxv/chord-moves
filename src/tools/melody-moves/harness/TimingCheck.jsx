@@ -33,7 +33,7 @@ export default function TimingCheck() {
             <tbody>
               <tr><td>Sample rate</td><td>{r.sampleRate} Hz</td></tr>
               <tr><td>Keys chain delay, no compensation</td><td>{f(r.keysChainRawMs.minMs)} to {f(r.keysChainRawMs.maxMs)} ms (mean {f(r.keysChainRawMs.meanMs)}, {r.keysChainRawMs.n} onsets)</td></tr>
-              <tr><td>Melody with the current {f(r.compensationMs)} ms compensation</td><td>mean {f(r.melodyResidualMs.meanMs)} ms, worst {f(r.melodyResidualMs.worstMs)} ms</td></tr>
+              <tr><td>Melody with the current {f(r.compensationMs)} ms compensation (measured)</td><td>{f(r.melodyCompensatedMs.minMs)} to {f(r.melodyCompensatedMs.maxMs)} ms from the grid (mean {f(r.melodyCompensatedMs.meanMs)}, worst {f(r.melodyCompensatedMs.worstMs)}, {r.melodyCompensatedMs.n} onsets)</td></tr>
               <tr><td>Click onset</td><td>worst {f(r.clickMs.worstMs)} ms ({r.clickMs.n} clicks)</td></tr>
               <tr><td>All onsets found</td><td>{r.complete ? 'yes' : 'no'}</td></tr>
             </tbody>

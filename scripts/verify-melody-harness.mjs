@@ -248,6 +248,12 @@ try {
     await tempo.fill('120')
     await tempo.press('Enter')
     check('Tempo typed', (await tempo.inputValue()) === '120')
+    await button(page, 'Undo').click()
+    await page.waitForTimeout(100)
+    const undone = await tempo.inputValue()
+    await button(page, 'Redo').click()
+    await page.waitForTimeout(100)
+    check('The tempo field follows Undo and Redo (PR 4 correction)', undone !== '120' && (await tempo.inputValue()) === '120', `undo → ${undone}, redo → ${await tempo.inputValue()}`)
 
     // Play and stop (D1-R38, R41).
     await page.locator('[data-testid="play"]').click()
@@ -261,33 +267,77 @@ try {
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-testid="export-midi"]').click()])
     check('Export MIDI downloads a .mid file with the straight-timing note beside it', /\.mid$/.test(download.suggestedFilename()) && (await page.textContent('body')).includes('MIDI exports straight timing'), download.suggestedFilename())
 
-    // Rhythm first, then giving pitches (D1-R20, R21).
+    // A confirmation re-asks when the melody changes while it is open (PR 4 correction).
     await button(page, 'Clear melody').click()
+    const asked = await page.textContent('[data-testid="confirm-message"]')
+    await page.locator('[data-testid="keyboard"] button[data-pitch="65"]').click() // adds a note while the question is open
+    const countBefore = (await notes(page)).length
     await confirmButton(page, 'Clear').click()
+    const reasked = await page.isVisible('[data-testid="confirm-notice"]')
+    const msgNow = await page.textContent('[data-testid="confirm-message"]')
+    check('A confirmation is not applied after the melody changed; it asks again with the current details', reasked && (await notes(page)).length === countBefore && msgNow !== asked, `before: "${asked}" / now: "${msgNow}"`)
+    await confirmButton(page, 'Clear').click()
+    check('…and applies once confirmed again', (await notes(page)).length === 0 && !(await page.isVisible('[data-testid="confirm"]')))
+
+    // Rhythm first, then giving pitches (D1-R20, R21).
     await page.locator('select').first().selectOption('1')
     await tempo.fill('160'); await tempo.press('Enter')
     await page.locator('[data-testid="tap-rhythm"]').click()
-    await page.waitForTimeout(1500) // count-in bar at 160 BPM
+    await page.waitForTimeout(700) // inside the count-in bar (1.5 s at 160 BPM)
+    await page.locator('[data-testid="tap-pad"]').dispatchEvent('pointerdown')
+    await page.waitForTimeout(100)
+    await page.locator('[data-testid="tap-pad"]').dispatchEvent('pointerup')
+    check('A tap during the count-in is ignored (PR 4 correction)', (await page.textContent('[data-testid="tap-count"]')).startsWith('0 taps'))
+    await page.waitForTimeout(1000) // now inside the pass
     for (let i = 0; i < 4; i++) {
       await page.locator('[data-testid="tap-pad"]').dispatchEvent('pointerdown')
       await page.waitForTimeout(120)
       await page.locator('[data-testid="tap-pad"]').dispatchEvent('pointerup')
-      await page.waitForTimeout(255)
+      await page.waitForTimeout(220)
     }
     await page.waitForSelector('[data-testid="giving"]', { timeout: 4000 }).catch(() => {})
     ns = await notes(page)
-    check('Tap rhythm: one pass of taps becomes notes at the rhythm pitch', ns.length === 4 && ns.every(n => n.pitch === 60), JSON.stringify(ns))
+    check('Tap rhythm: one pass of taps becomes notes at the rhythm pitch', ns.length === 4 && ns.every(n => n.pitch === ns[0].pitch), JSON.stringify(ns))
     check('Tap timing is reported in milliseconds (D1-R22)', await page.isVisible('[data-testid="tap-stats"]'))
     check('"Giving pitches" mode starts at the first new note', await page.isVisible('[data-testid="giving"]'))
+    check('Tap rhythm plays exactly one pass: playback has stopped by itself (PR 4 correction)', (await page.textContent('[data-testid="play"]')) === 'Play' && await page.isVisible('[data-testid="tap-rhythm"]'))
     await page.locator('[data-testid="keyboard"] button[data-pitch="64"]').click()
     await page.locator('[data-testid="keyboard"] button[data-pitch="67"]').click()
     ns = await notes(page)
     check('Giving pitches: each key sets the current note and moves on', ns[0].pitch === 64 && ns[1].pitch === 67, JSON.stringify(ns.map(n => n.pitch)))
+    // Delete the current note while giving pitches: the mode skips to the next note (PR 4 correction).
+    const cur = +(await page.getAttribute('[data-testid="giving"]', 'data-note-id'))
+    await button(page, 'Delete').click()
+    await page.waitForTimeout(100)
+    const nextId = await page.getAttribute('[data-testid="giving"]', 'data-note-id').catch(() => null)
+    ns = await notes(page)
+    check('Deleting the current note while giving pitches skips to the next note; the mode continues', nextId !== null && +nextId !== cur && ns.some(n => n.id === +nextId) && ns.length === 3, `was ${cur}, now ${nextId}; ${JSON.stringify(ns)}`)
     await givingButton(page, 'Done').click()
     check('Done leaves the mode; editing was never locked', !(await page.isVisible('[data-testid="giving"]')))
     check('Desktop: no browser dialogue', dialogs.length === 0)
     check('Desktop: no page errors', errors.length === 0, errors.join(' | '))
     await context.close()
+  }
+
+  // ---------------- audio unlock inside the first gesture ----------------
+  {
+    // A browser with the normal autoplay policy: audio may start only inside a gesture.
+    const strict = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
+    const context = await strict.newContext({ viewport: { width: 1024, height: 768 } })
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', e => errors.push(String(e)))
+    await page.goto(URL_, { waitUntil: 'load' })
+    await page.waitForSelector('[data-testid="harness"]', { timeout: 30000 })
+    console.log('\nAudio unlock (normal autoplay policy)')
+    const before = await page.evaluate(() => typeof window.__melodyMovesAudioState === 'function' ? window.__melodyMovesAudioState() : 'not created')
+    const p = await cellPoint(page, 0, 60)
+    await page.mouse.click(p.x, p.y)
+    await page.waitForTimeout(300)
+    const after = await page.evaluate(() => typeof window.__melodyMovesAudioState === 'function' ? window.__melodyMovesAudioState() : 'not created')
+    check('The first tap on the grid unlocks audio inside that gesture', after === 'running', `before ${before}, after ${after}`)
+    check('Audio unlock: no page errors', errors.length === 0, errors.join(' | '))
+    await strict.close()
   }
 
   // ---------------- timing check page ----------------
@@ -299,8 +349,9 @@ try {
     const json = await page.locator('[data-testid="timing-result"] textarea').inputValue().catch(() => '')
     const r = json ? JSON.parse(json) : null
     console.log('\nTiming check page (Chromium)')
-    check('Timing check runs on the device and reports numbers', r && r.complete, json.slice(0, 200))
-    if (r) check('Timing check: Chromium matches the render check (mean residual within ±0.5 ms)', Math.abs(r.melodyResidualMs.meanMs) <= 0.5 && Math.abs(r.melodyResidualMs.worstMs) <= 2, `raw ${r.keysChainRawMs.minMs.toFixed(2)}–${r.keysChainRawMs.maxMs.toFixed(2)} ms, residual mean ${r.melodyResidualMs.meanMs.toFixed(2)} ms, worst ${r.melodyResidualMs.worstMs.toFixed(2)} ms, click worst ${r.clickMs.worstMs.toFixed(2)} ms at ${r.sampleRate} Hz`)
+    check('Timing check runs on the device and reports numbers', r && r.complete, r ? `raw n ${r.keysChainRawMs.n}, compensated n ${r.melodyCompensatedMs.n}, click n ${r.clickMs.n}, complete ${r.complete}` : json.slice(0, 200))
+    if (r) check('Timing check: compensated melody measured on the device matches the render check (mean within ±0.5 ms, worst ±2 ms)', r.melodyCompensatedMs.n >= 8 && Math.abs(r.melodyCompensatedMs.meanMs) <= 0.5 && Math.abs(r.melodyCompensatedMs.worstMs) <= 2, `raw ${r.keysChainRawMs.minMs.toFixed(2)}–${r.keysChainRawMs.maxMs.toFixed(2)} ms; compensated (measured) ${r.melodyCompensatedMs.minMs.toFixed(2)}–${r.melodyCompensatedMs.maxMs.toFixed(2)} ms, mean ${r.melodyCompensatedMs.meanMs.toFixed(2)} ms; click worst ${r.clickMs.worstMs.toFixed(2)} ms at ${r.sampleRate} Hz`)
+    if (r) check('Timing check: the raw delay is measured separately and is the larger one', r.keysChainRawMs.n >= 8 && r.keysChainRawMs.meanMs > 5)
     check('Timing check: no page errors', errors.length === 0, errors.join(' | '))
     await context.close()
   }

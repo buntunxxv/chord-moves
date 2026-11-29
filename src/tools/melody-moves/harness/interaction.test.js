@@ -167,3 +167,17 @@ test('R43: every shortcut, and none while typing in a field', () => {
 test('R43: clashes with Rhythm Dice\'s classroom shortcuts are listed for the founder', () => {
   assert.deepEqual(SHORTCUT_CLASHES.filter(c => c.clash).map(c => c.key), ['ArrowUp / ArrowDown', 'Escape'])
 })
+
+// ---------- R21: giving pitches when the current note is deleted (PR 4 correction) ----------
+
+import { givingAfterChange } from './interaction.js'
+
+test('R21: deleting the current note skips to the next note; the mode does not end', () => {
+  const notes = [note(1, 60, 0, 6), note(3, 64, 24, 6), note(4, 65, 36, 6)] // note 2 at 12 was deleted
+  assert.deepEqual(givingAfterChange(notes, { id: 2, start: 12 }), { id: 3, start: 24 })
+  assert.deepEqual(givingAfterChange(notes, { id: 3, start: 24 }), { id: 3, start: 24 }, 'still there: stays')
+  assert.deepEqual(givingAfterChange(notes, { id: 9, start: 40 }), { id: 4, start: 36 }, 'deleted last: the last note')
+  assert.equal(givingAfterChange([], { id: 1, start: 0 }), null, 'no notes: the mode ends')
+  const moved = [note(1, 60, 18, 6)]
+  assert.deepEqual(givingAfterChange(moved, { id: 1, start: 0 }), { id: 1, start: 18 }, 'moved: follows the note')
+})

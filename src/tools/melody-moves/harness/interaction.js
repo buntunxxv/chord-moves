@@ -159,6 +159,20 @@ export function tapTimingStats(taps, { passStart, tempo, feel, gridStep }) {
   return { count: offsets.length, meanMs: mean, medianMs: median, sdMs: sd, minMs: sorted[0], maxMs: sorted.at(-1) }
 }
 
+// ---------- giving pitches (D1-R21) ----------
+
+// Which note "Giving pitches" is on after the melody changes. `giving` is
+// { id, start } of the current note. If it still exists, it stays (at its
+// new start). If it was deleted, the mode skips to the next note in time
+// order; with none after it, to the last note; with no notes, it ends (null).
+export function givingAfterChange(notes, giving) {
+  if (!giving) return null
+  const same = notes.find(n => n.id === giving.id)
+  if (same) return { id: same.id, start: same.start }
+  const next = notes.find(n => n.start >= giving.start) ?? notes.at(-1)
+  return next ? { id: next.id, start: next.start } : null
+}
+
 // ---------- desktop keyboard (D1-R43) ----------
 
 // key event fields: { key, code, shiftKey, metaKey, ctrlKey }. Off while

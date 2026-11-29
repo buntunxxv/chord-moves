@@ -13,12 +13,12 @@ A plain, unstyled page at `/melody-moves`, only in builds with `VITE_MELODY_MOVE
 | Cursor | R23 | Tap the ruler. Playback starts from its bar |
 | Selection, editing | R24–R27 | Selection line with ×. Action bar: Prev, Next, Earlier, Later, Up step, Down step, Up ½, Down ½, Shorter, Longer, Delete, Undo, Redo, Give pitches, Clear melody. Buttons that cannot act are disabled (a dry run of the action) |
 | Status line | R29 | Side effects and boundary stops in AP 32 language, with Undo beside them |
-| Confirmations | R9, R12, R20 | In the page, touch-sized, never the browser's dialogue: shortening the loop over notes, clearing, applying a tap pass that would change notes |
-| Rhythm first | R20, R22 | Tap rhythm plays a count-in, then one pass with click. Tap the pad or press Space; hold for longer notes. Taps are converted through the feel and quantised by the core. Tap-to-grid timing is shown in milliseconds after each pass |
-| Giving pitches | R21 | Labelled mode with Skip, Back and Done. A key sets the current note's pitch and moves on. Editing is never locked |
+| Confirmations | R9, R12, R20 | In the page, touch-sized, never the browser's dialogue: shortening the loop over notes, clearing, applying a tap pass that would change notes. The message is worked out from the melody as it is now. If the melody changes while a question is open, OK applies nothing: it asks again with the new details, or says nothing changed |
+| Rhythm first | R20, R22 | Tap rhythm plays a count-in, then exactly one pass with click, and stops by itself (no second pass is scheduled). Taps during the count-in are ignored. Tap the pad or press Space; hold for longer notes. Stop keeps the taps so far. Taps are converted through the feel and quantised by the core. Tap-to-grid timing is shown in milliseconds after each pass |
+| Giving pitches | R21 | Labelled mode with Skip, Back and Done. A key sets the current note's pitch and moves on. Editing is never locked. If the current note is deleted, the mode moves to the next note in time (or the last one); it ends only when no notes are left |
 | Sizes | R30, R31 | Controls at least 44 × 44 px; columns at least 32 px at the active step; rows 40 px on touch, 24 px with a mouse |
 | View | R33–R37 | Zoom by buttons (bars shown, within R31), Octave ±, Follow the playhead (off once you scroll). Portrait and landscape keep all state |
-| Transport | R38, R39, R41, R42 | One Play/Stop button (Space). Loop length, tempo − / + / typed, feel, click, count-in. Audio unlocks inside the first gesture that should sound |
+| Transport | R38, R39, R41, R42 | One Play/Stop button (Space). Loop length, tempo − / + / typed (the field follows Undo and Redo), feel, click, count-in. The audio code is loaded with the page, so the first gesture that should sound unlocks audio synchronously inside that gesture. A Stop, or a newer Play, cancels any start still waiting. Leaving the page, or hiding it, stops playback and previews |
 | Saving | R44, R45, R16 | Autosave after every action. The status is always visible, with Export MIDI offered when not saved. A note says undo history is cleared on reload |
 | Export | R46 | Export MIDI, with the straight-timing wording beside it |
 | Home and frame | AP 57 | Home and Frame selects (`setHome`, `setFrameType`); "(starting frame)" or "(your frame)" is shown |
@@ -35,7 +35,7 @@ Interaction rules are in `src/tools/melody-moves/harness/interaction.js`, tested
 | Escape | close the classroom view | deselect | **yes**, though different contexts |
 | R / H | roll / hear | unused | no |
 
-Nothing in Rhythm Dice changes. This matters when Melody Moves gets its own classroom view (M5, AP 61), which reuses Rhythm Dice's shortcut keys.
+**Decision (founder, approved):** the harness shortcuts above stand. At M5, shortcuts are scoped to the active tool and view, so the same key can mean different things in different tools without clashing. Rhythm Dice stays unchanged.
 
 ## Founder device checklist (AP 70; D1-R22; carried from PR 3)
 
@@ -45,11 +45,11 @@ Use the Preview link (Vercel Authentication, or a share link). No recordings or 
 1. On each device, open `/melody-moves?timing-check` in a fresh tab and tap **Run timing check**.
 2. Tap **Copy results** and paste the JSON into the PR. It records:
    - the sample rate;
-   - the Keys chain's raw delay (min, max, mean);
-   - the melody residual with the 13.4 ms compensation (mean, worst);
+   - the Keys chain's raw delay, measured with no compensation (min, max, mean);
+   - the melody's timing error measured on a separate render with the 13.4 ms compensation applied on the device (min, max, mean, worst). This is measured, not predicted by subtraction;
    - the click onset error;
    - the browser.
-3. Devices: an iPad Air 2 (Safari 15) and a current iPhone (iOS Safari). Desktop Chromium for reference: mean residual about 0 ms.
+3. Devices: an iPad Air 2 (Safari 15) and a current iPhone (iOS Safari). Desktop Chromium for reference (CI, 44.1 kHz): raw 12.5–14.9 ms; compensated −0.8 to +1.5 ms, mean 0.3 ms.
 4. **Tap-to-grid timing (D1-R22):**
    - Set a 1-bar loop at 90 BPM, quaver grid. Tap **Tap rhythm** and tap on every beat for one pass.
    - Note the "Tap timing" line (count, mean, median, spread, range).
@@ -69,4 +69,4 @@ Use the Preview link (Vercel Authentication, or a share link). No recordings or 
 11. Export MIDI and open the file in a DAW: the notes are straight.
 12. Lock the screen during playback, unlock, and tap Play: sound returns without a reload.
 
-Where practical, Production Lab students try steps 1, 2, 5 and 7. Record what they did, not who they are.
+**Teaching context.** There is no Production Lab cohort at present; teaching is 30-minute 1:1 lessons. Student participation is optional and does not block M1: the founder's own device runs above are enough. If a student is happy to try it, keep it short and inside the lesson's own purpose, for example steps 1, 2 and 7 (about 5 minutes). Record what they did, not who they are, and no recordings or saved work without consent.

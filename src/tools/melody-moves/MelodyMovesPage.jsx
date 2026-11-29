@@ -16,6 +16,10 @@ import {
   MIN_TARGET_PX, ROW_PX_MOUSE, ROW_PX_TOUCH, columnWidth, createGesture, dragEndTick, dragMoveTarget,
   gridGeometry, handleRect, hitTest, shortcutFor, tapTimingStats, tapsToTicks, zoomChoices,
 } from './harness/interaction.js'
+import { givingAfterChange } from './harness/interaction.js'
+import { describeConfirmation, resolveConfirmation } from './harness/confirm.js'
+import { createTransport } from './harness/transport.js'
+import { createMelodyPlayer } from './playback/audio.js'
 
 export const MELODY_MOVES_TITLE = 'Melody Moves (in development) — Kynda Learning'
 const TimingCheck = lazy(() => import('./harness/TimingCheck.jsx'))
@@ -63,17 +67,15 @@ function Harness() {
   })
   const [saveStatus, setSaveStatus] = useState(() => storeRef.current.status)
   const [reports, setReports] = useState([])
-  const [confirm, setConfirm] = useState(null) // { message, okLabel, onOk }
-  const [giving, setGiving] = useState(null) // note id being given a pitch
+  const [confirm, setConfirm] = useState(null)
+  const [giving, setGiving] = useState(null) // { id, start } of the note being given a pitch
   const [countIn, setCountIn] = useState(false)
   const [click, setClick] = useState(true)
-  const [playing, setPlaying] = useState(false)
   const [playhead, setPlayhead] = useState(null)
   const [follow, setFollow] = useState(true)
   const [zoomBars, setZoomBars] = useState(2)
   const [keyboardBase, setKeyboardBase] = useState(60) // C4
   const [rhythmPitch, setRhythmPitch] = useState(60)
-  const [tapRun, setTapRun] = useState(null) // { phase, taps, passStart, passEnd }
   const [tapStats, setTapStats] = useState(null)
   const [drag, setDrag] = useState(null) // { kind: 'move'|'end', dx }
   const [tempoText, setTempoText] = useState(String(editor.composition.tempo))
@@ -108,15 +110,39 @@ function Harness() {
   const frame = comp.tonalCentre.frame
 
   // ---------- audio ----------
-  const player = useCallback(async () => {
+  // The player module is imported with the page (not on first use), so the
+  // first tap, key or Play unlocks audio synchronously inside that gesture
+  // (D1-R42). The transport adds the PR 3 cancellation rules to Play, Stop
+  // and the tap pass, and stops everything when the harness is left.
+  const [transportState, setTransportState] = useState({ playing: false, tapRun: null })
+  const transportRef = useRef(null)
+  const getPlayer = useCallback(() => {
     if (!playerRef.current) {
-      const { createMelodyPlayer } = await import('./playback/audio.js')
       playerRef.current = createMelodyPlayer()
+      transportRef.current = createTransport({ player: playerRef.current, onChange: st => { if (mountedRef.current) setTransportState(st) } })
+      if (typeof window !== 'undefined') window.__melodyMovesAudioState = () => playerRef.current.audioState()
     }
     return playerRef.current
   }, [])
-  // Must start inside the gesture (D1-R42): the player's unlock runs first.
-  const preview = useCallback(pitch => { player().then(p => p.preview(pitch)).catch(() => {}) }, [player])
+  const getTransport = () => { getPlayer(); return transportRef.current }
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    const leave = () => transportRef.current?.dispose()
+    const hidden = () => { if (document.visibilityState === 'hidden') { transportRef.current?.stop(); setPlayhead(null) } }
+    window.addEventListener('pagehide', leave)
+    document.addEventListener('visibilitychange', hidden)
+    return () => {
+      mountedRef.current = false
+      window.removeEventListener('pagehide', leave)
+      document.removeEventListener('visibilitychange', hidden)
+      leave() // leaving the harness: stop playback and previews, cancel pending requests
+    }
+  }, [])
+  const playing = transportState.playing
+  const tapRun = transportState.tapRun
+  // Synchronous to the first await, so unlock runs inside the gesture.
+  const preview = useCallback(pitch => { getPlayer().preview(pitch).catch(() => {}) }, [getPlayer])
 
   // ---------- dispatch: one author action ----------
   const apply = useCallback((action, { sound } = {}) => {
@@ -144,17 +170,20 @@ function Harness() {
   }
   const pitchOfSelectedAfter = r => (r.state.selection !== null ? core.findNote(r.state.composition, r.state.selection)?.pitch : null)
 
+  // The tempo field follows the melody (undo, redo, − and +) except while
+  // the author is typing in it.
+  const tempoFocused = useRef(false)
+  useEffect(() => { if (!tempoFocused.current) setTempoText(String(comp.tempo)) }, [comp.tempo])
+
   // ---------- transport ----------
   const stop = useCallback(() => {
-    playerRef.current?.stop()
-    setPlaying(false)
+    const run = transportRef.current?.stop()
     setPlayhead(null)
-  }, [])
-  const play = useCallback(async () => {
-    const p = await player()
-    const ok = await p.play(editorRef.current.composition, { fromBar: core.cursorBar(editorRef.current), countIn, click })
-    if (ok) setPlaying(true)
-  }, [player, countIn, click])
+    if (run) finishTapRun(run) // Stop ends a tap pass early and keeps the taps (D1-R20)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const play = useCallback(() => {
+    getTransport().play(editorRef.current.composition, { fromBar: core.cursorBar(editorRef.current), countIn, click })
+  }, [countIn, click]) // eslint-disable-line react-hooks/exhaustive-deps
   const togglePlay = () => (playing ? stop() : play())
 
   useEffect(() => { playerRef.current?.setClick(click) }, [click])
@@ -179,22 +208,35 @@ function Harness() {
     return () => cancelAnimationFrame(raf)
   }, [playing, follow, g])
 
-  // ---------- loop length, clear: confirmations in the page (D1-R9, R12) ----------
+  // ---------- confirmations in the page (D1-R9, R12, R20) ----------
+  // confirm: { kind, params, composition (the melody asked about), then, notice }
+  // The message is always worded from the melody as it is now. OK applies
+  // only if the melody is unchanged since asking; otherwise it asks again.
+  function ask(kind, params, then) {
+    const d = describeConfirmation(kind, params, editorRef.current.composition)
+    if (!d) return false
+    setConfirm({ kind, params, composition: editorRef.current.composition, then, notice: null })
+    return true
+  }
+  function confirmOk() {
+    const c = confirm
+    const now = editorRef.current.composition
+    const r = resolveConfirmation(c, now)
+    if (r.apply) { setConfirm(null); c.then(); return }
+    if (r.ask) setConfirm({ ...c, composition: now, notice: 'The melody changed after this was asked. Check the details and confirm again.' })
+    else { setConfirm(null); setReports([{ kind: 'boundary', message: 'Nothing changed: the melody changed before this was confirmed.', noteId: null }]) }
+  }
   function chooseLoop(barsWanted) {
-    const { removed, trimmed } = core.loopChangeEffects(comp, barsWanted)
-    if (barsWanted < comp.loopBars && (removed.length || trimmed.length)) {
-      const parts = []
-      if (removed.length) parts.push(`remove ${plural(removed.length, 'note')} (${removed.map(n => core.pitchName(n.pitch)).join(', ')})`)
-      if (trimmed.length) parts.push(`trim ${trimmed.map(n => core.pitchName(n.pitch)).join(', ')}`)
-      setConfirm({ message: `Shortening to ${plural(barsWanted, 'bar')} will ${parts.join(' and ')}.`, okLabel: 'Shorten', onOk: () => apply({ type: 'setLoopBars', bars: barsWanted }) })
-    } else apply({ type: 'setLoopBars', bars: barsWanted })
+    if (!ask('loop', { bars: barsWanted }, () => apply({ type: 'setLoopBars', bars: barsWanted }))) apply({ type: 'setLoopBars', bars: barsWanted })
   }
   function clearMelody() {
-    setConfirm({ message: `Clear the melody? ${plural(comp.notes.length, 'note')} will go.`, okLabel: 'Clear', onOk: () => apply({ type: 'clear' }) })
+    ask('clear', {}, () => apply({ type: 'clear' }))
   }
 
   // ---------- giving pitches (D1-R21) ----------
+  // giving: { id, start } of the current note, or null.
   const notesInOrder = comp.notes
+  const givingAt = id => { const n = core.findNote(editorRef.current.composition, id); return n ? { id, start: n.start } : null }
   function nextNoteAfter(id, dir) {
     const cur = core.findNote(comp, id)
     if (!cur) return null
@@ -204,63 +246,66 @@ function Harness() {
   function startGiving(fromId) {
     const first = fromId ?? notesInOrder.find(n => n.start >= editor.cursor)?.id ?? notesInOrder[0]?.id ?? null
     if (first === null) return
-    setGiving(first)
+    setGiving(givingAt(first))
     apply({ type: 'select', id: first })
   }
-  useEffect(() => { if (giving !== null && !core.findNote(comp, giving)) setGiving(null) }, [comp, giving])
+  // A deleted current note skips to the next note; the mode ends only when
+  // no notes are left.
+  useEffect(() => {
+    if (!giving) return
+    const nextGiving = givingAfterChange(comp.notes, giving)
+    if (!nextGiving) { setGiving(null); return }
+    if (nextGiving.id !== giving.id || nextGiving.start !== giving.start) {
+      setGiving(nextGiving)
+      if (nextGiving.id !== giving.id) apply({ type: 'select', id: nextGiving.id })
+    }
+  }, [comp, giving]) // eslint-disable-line react-hooks/exhaustive-deps
+  function moveGiving(dir) {
+    const n = nextNoteAfter(giving.id, dir)
+    if (n !== null) { setGiving(givingAt(n)); apply({ type: 'select', id: n }) } else if (dir > 0) setGiving(null)
+  }
 
   // ---------- keyboard entry (D1-R19) ----------
   function keyTap(pitch) {
     setRhythmPitch(pitch)
-    if (giving !== null && core.findNote(comp, giving)) {
-      const r = apply({ type: 'setPitch', id: giving, pitch }, { sound: pitch })
-      const next = nextNoteAfter(giving, +1)
-      if (next !== null) { setGiving(next); apply({ type: 'select', id: next }) } else setGiving(null)
+    if (giving && core.findNote(comp, giving.id)) {
+      const r = apply({ type: 'setPitch', id: giving.id, pitch }, { sound: pitch })
+      moveGiving(+1)
       return r
     }
     return apply({ type: 'placeAtCursor', pitch }, { sound: pitch })
   }
 
   // ---------- rhythm first: tap pass (D1-R20, R22) ----------
-  async function startTapRhythm() {
-    const p = await player()
-    stop()
-    const ok = await p.play(editorRef.current.composition, { fromBar: 0, countIn: true, click: true })
-    if (!ok) return
-    setPlaying(true)
-    const passStart = p.timeOfTick(0)
-    const passEnd = p.timeOfTick(core.loopEnd(editorRef.current.composition))
-    setTapRun({ phase: 'running', taps: [], down: null, passStart, passEnd })
+  function startTapRhythm() {
+    setTapStats(null)
+    getTransport().startTapPass(editorRef.current.composition)
   }
-  const tapDown = () => setTapRun(t => (t && t.down === null ? { ...t, down: playerRef.current.audibleNow() } : t))
-  const tapUp = () => setTapRun(t => (t && t.down !== null ? { ...t, down: null, taps: [...t.taps, { down: t.down, up: playerRef.current.audibleNow() }] } : t))
-  const finishTapRun = useCallback(run => {
-    playerRef.current?.stop()
-    setPlaying(false)
+  const tapDown = () => { const p = playerRef.current; if (p) transportRef.current.tapDown(p.audibleNow()) }
+  const tapUp = () => { const p = playerRef.current; if (p) transportRef.current.tapUp(p.audibleNow()) }
+  function finishTapRun(run) {
     setPlayhead(null)
-    setTapRun(null)
     const ed = editorRef.current
     const c = ed.composition
-    const taps = run.taps.filter(t => t.down < run.passEnd)
-    if (run.down !== null && run.down < run.passEnd) taps.push({ down: run.down, up: run.passEnd })
+    const taps = run.taps
     if (!taps.length) return
     setTapStats(tapTimingStats(taps, { passStart: run.passStart, tempo: c.tempo, feel: c.feel, gridStep: ed.gridStep }))
     const ticks = tapsToTicks(taps, { passStart: run.passStart, tempo: c.tempo, feel: c.feel })
-    const action = { type: 'rhythmPass', taps: ticks, pitch: rhythmPitch }
-    const effects = core.rhythmPassEffects(c, { taps: ticks, step: ed.gridStep, pitch: rhythmPitch })
-    const after = r => { if (r.changed) startGiving(r.state.selection) }
-    if (effects.replaced.length || effects.shortened.length) {
-      const names = [...effects.replaced.map(n => `replace ${core.pitchName(n.pitch)}`), ...effects.shortened.map(n => `shorten ${core.pitchName(n.pitch)}`)]
-      setConfirm({ message: `Applying these taps will ${names.join(', ')}.`, okLabel: 'Apply', cancelLabel: 'Discard', onOk: () => after(apply(action)) })
-    } else after(apply(action))
-  }, [apply, rhythmPitch]) // eslint-disable-line react-hooks/exhaustive-deps
+    const params = { taps: ticks, step: ed.gridStep, pitch: rhythmPitch }
+    const applyPass = () => { const r = apply({ type: 'rhythmPass', taps: ticks, pitch: rhythmPitch }); if (r.changed) startGiving(r.state.selection) }
+    if (!ask('rhythmPass', params, applyPass)) applyPass()
+  }
+  // The pass ends once it has been heard to its end (one pass only).
   useEffect(() => {
     if (!tapRun) return undefined
     const id = setInterval(() => {
-      if (playerRef.current && playerRef.current.audibleNow() >= tapRun.passEnd) finishTapRun(tapRun)
+      const p = playerRef.current
+      if (!p) return
+      const run = transportRef.current.poll(p.audibleNow())
+      if (run) finishTapRun(run)
     }, 20)
     return () => clearInterval(id)
-  }, [tapRun, finishTapRun])
+  }, [tapRun]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- desktop keyboard (D1-R43) ----------
   useEffect(() => {
@@ -325,7 +370,7 @@ function Harness() {
       const t = r.target
       if (t.kind === 'note') {
         apply({ type: 'select', id: t.id })
-        if (giving !== null) setGiving(t.id)
+        if (giving) setGiving(givingAt(t.id))
         preview(core.findNote(comp, t.id).pitch)
       } else if (t.tick < L) {
         apply({ type: 'place', tick: t.tick, pitch: t.pitch }, { sound: t.pitch })
@@ -402,7 +447,8 @@ function Harness() {
           <button type="button" style={btn} onClick={() => { const r = apply({ type: 'setTempo', bpm: comp.tempo - 1 }); setTempoText(String(r.state.composition.tempo)) }}>−</button>
           <input aria-label="Tempo" type="number" inputMode="numeric" min={TEMPO_MIN} max={TEMPO_MAX} style={{ ...btn, width: 72 }} value={tempoText}
             onChange={e => setTempoText(e.target.value)}
-            onBlur={() => { const n = Number(tempoText); const r = Number.isFinite(n) && tempoText !== '' ? apply({ type: 'setTempo', bpm: n }) : null; setTempoText(String((r?.state ?? editor).composition.tempo)) }}
+            onFocus={() => { tempoFocused.current = true }}
+            onBlur={() => { tempoFocused.current = false; const n = Number(tempoText); const r = Number.isFinite(n) && tempoText !== '' ? apply({ type: 'setTempo', bpm: n }) : null; setTempoText(String((r?.state ?? editor).composition.tempo)) }}
             onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
           <button type="button" style={btn} onClick={() => { const r = apply({ type: 'setTempo', bpm: comp.tempo + 1 }); setTempoText(String(r.state.composition.tempo)) }}>+</button>
         </span>
@@ -433,13 +479,17 @@ function Harness() {
       <p style={{ margin: '2px 0', fontSize: 13 }}>Undo history is kept for this visit only: it is cleared when the page reloads.</p>
 
       {/* Confirmation, in the page (D1 Part 1, principle 5) */}
-      {confirm && (
+      {confirm && (() => {
+        const d = describeConfirmation(confirm.kind, confirm.params, comp)
+        return (
         <div data-testid="confirm" role="alertdialog" aria-label="Confirm" style={{ border: '2px solid currentColor', padding: 8, margin: '6px 0' }}>
-          <p style={{ margin: '0 0 6px' }}>{confirm.message}</p>
-          <button type="button" style={btn} onClick={() => { const c = confirm; setConfirm(null); c.onOk() }}>{confirm.okLabel}</button>{' '}
-          <button type="button" style={btn} onClick={() => setConfirm(null)}>{confirm.cancelLabel ?? 'Cancel'}</button>
+          {confirm.notice && <p data-testid="confirm-notice" style={{ margin: '0 0 6px' }}>{confirm.notice}</p>}
+          <p data-testid="confirm-message" style={{ margin: '0 0 6px' }}>{d ? d.message : 'Nothing would change now.'}</p>
+          <button type="button" style={btn} onClick={confirmOk}>{d ? d.okLabel : 'OK'}</button>{' '}
+          <button type="button" style={btn} onClick={() => setConfirm(null)}>{d ? d.cancelLabel : 'Cancel'}</button>
         </div>
-      )}
+        )
+      })()}
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -504,11 +554,11 @@ function Harness() {
       </p>
 
       {/* Giving pitches (D1-R21) */}
-      {giving !== null && (
-        <div data-testid="giving" style={{ border: '2px solid currentColor', padding: 6, margin: '6px 0' }}>
-          <strong>Giving pitches</strong>: tap a key for {core.findNote(comp, giving) ? describeNote(core.findNote(comp, giving), step) : 'this note'}.{' '}
-          <button type="button" style={btn} onClick={() => { const n = nextNoteAfter(giving, +1); if (n !== null) { setGiving(n); apply({ type: 'select', id: n }) } else setGiving(null) }}>Skip</button>{' '}
-          <button type="button" style={btn} onClick={() => { const n = nextNoteAfter(giving, -1); if (n !== null) { setGiving(n); apply({ type: 'select', id: n }) } }}>Back</button>{' '}
+      {giving && (
+        <div data-testid="giving" data-note-id={giving.id} style={{ border: '2px solid currentColor', padding: 6, margin: '6px 0' }}>
+          <strong>Giving pitches</strong>: tap a key for {core.findNote(comp, giving.id) ? describeNote(core.findNote(comp, giving.id), step) : 'this note'}.{' '}
+          <button type="button" style={btn} onClick={() => moveGiving(+1)}>Skip</button>{' '}
+          <button type="button" style={btn} onClick={() => moveGiving(-1)}>Back</button>{' '}
           <button type="button" style={btn} onClick={() => setGiving(null)}>Done</button>
         </div>
       )}
@@ -531,8 +581,8 @@ function Harness() {
           : <>
               <button type="button" data-testid="tap-pad" style={{ ...btn, minWidth: 160, minHeight: 88 }}
                 onPointerDown={e => { e.preventDefault(); tapDown() }} onPointerUp={tapUp} onPointerCancel={tapUp}>Tap here (or Space)</button>
-              <button type="button" style={btn} onClick={() => finishTapRun(tapRun)}>Stop</button>
-              <span>{tapRun.taps.length} taps · pitch {core.pitchName(rhythmPitch)}</span>
+              <button type="button" style={btn} onClick={stop}>Stop</button>
+              <span data-testid="tap-count">{tapRun.taps.length} taps · pitch {core.pitchName(rhythmPitch)}</span>
             </>}
         <button type="button" style={btn} data-testid="export-midi" onClick={exportMidi}>Export MIDI</button>
         <span style={{ fontSize: 13 }}>{MIDI_EXPORT_NOTE}</span>

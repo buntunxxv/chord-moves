@@ -36,7 +36,10 @@ import { secondsPerTick, swingTick, unswingTick } from '../core/timeline.js'
 const RANK = { off: 0, pass: 1, click: 2, on: 3 }
 const STEP = MIN_NOTE_TICKS // every event falls on the semiquaver grid
 
-export function createPlaybackPlanner({ composition, fromBar = 0, countIn = false, click = true, startTime }) {
+// `onePass`: play the count-in (if any) and the first pass only. Nothing at
+// or after the end of that pass is booked except releases due exactly there,
+// so no second pass can be heard (rhythm-first entry, D1-R20).
+export function createPlaybackPlanner({ composition, fromBar = 0, countIn = false, click = true, startTime, onePass = false }) {
   let current = composition
   const firstAbs = countIn ? -TICKS_PER_BAR : 0
   const startLoopTick = Math.min(Math.max(0, Math.floor(fromBar)), composition.loopBars - 1) * TICKS_PER_BAR
@@ -48,6 +51,7 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
   // Recent committed passes, so the audible playhead can be placed in a pass
   // that is still sounding after the next one has been booked.
   let passHistory = [pass]
+  const firstPass = pass
   const voices = new Map() // key -> { key, noteId, pitch, loopStart, onAbs, onTime, offAbs, offCommitted, offTime }
   let voiceSeq = 0
 
@@ -129,7 +133,10 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
         if (a === cursor.abs && e.rank <= cursor.rank) continue
         if (!best || e.rank < best.rank) best = e
       }
-      if (best) return { ...best, abs: a, time: timeOf(a) }
+      if (best) {
+        if (onePass && a >= 0 && passContaining(a).index > 0 && !(best.kind === 'off')) return null
+        return { ...best, abs: a, time: timeOf(a) }
+      }
     }
     return null
   }
@@ -246,6 +253,8 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
     releaseVoice,
     setVoiceOff,
     prune,
+    // Where the first pass ends (absolute tick), for one-pass playback.
+    firstPassEndAbs: () => passEnd(firstPass, pass === firstPass),
     get voices() { return [...voices.values()] },
     get bookkeeping() { return { voices: voices.size, segments: segments.length, freezes: freezes.length, passes: passHistory.length } },
     get cursor() { return { ...cursor } },

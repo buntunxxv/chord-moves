@@ -130,5 +130,8 @@ export function createMelodyPlayer() {
     // against (rhythm-first entry, D1-R20, R22).
     audibleNow: () => clock() - outputLatency(Tone.getContext().rawContext),
     timeOfTick: abs => engine.timeOfTick(abs),
+    passEndTime: () => engine.passEndTime(),
+    // For the harness check that audio unlocked inside the first gesture.
+    audioState: () => Tone.getContext().state,
   }
 }
