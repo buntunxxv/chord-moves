@@ -15,7 +15,7 @@
 import { FEELS, GRID_STEP_VALUES, LOOP_BAR_OPTIONS, MIN_NOTE_TICKS, TEMPO_MAX, TEMPO_MIN, TICKS_PER_BAR } from './constants.js'
 import { findNote, loopEnd, nextNoteAfter, noteEnd, sortNotes } from './composition.js'
 import { FRAME_TYPES, frameStep, isValidPitchClass } from './frame.js'
-import { inPlayableRange, pitchName } from './pitch.js'
+import { PITCH_CLASS_NAMES, inPlayableRange, pitchName } from './pitch.js'
 
 const same = (composition, reports = []) => ({ composition, changed: false, reports })
 const done = (composition, reports = [], extra = {}) => ({ composition, changed: true, reports, ...extra })
@@ -236,18 +236,58 @@ export function setFeel(c, feel) {
   return done({ ...c, feel })
 }
 
-// AP 57: the working frame changes only here, by an explicit author action.
-export function setFrame(c, { tonic, type }) {
-  if (!isValidPitchClass(tonic) || !Object.hasOwn(FRAME_TYPES, type)) throw new RangeError(`Invalid frame ${tonic} ${type}`)
-  const f = c.tonalCentre.frame
-  if (f.tonic === tonic && f.type === type && f.source === 'author') return same(c)
-  return done({ ...c, tonalCentre: { ...c.tonalCentre, frame: { tonic, type, source: 'author' } } })
+// Tonal centre (AP 48, 57; Product Specification sections 4 and 5). The
+// working frame is home + frame type. Only these three explicit author
+// actions change it, and each is one undoable action:
+//
+//   setHome               the author chooses the home note, optionally with a
+//                         frame type in the same action. The frame's tonic
+//                         and the intended centre are set together, so the
+//                         author's intended centre always becomes the working
+//                         frame's home. The frame type is kept unless given.
+//   applySuggestedCentre  the author applies a suggested reading (home and
+//                         frame type). Same effect as setHome with both; it is
+//                         recorded as the author's decision. The inferred
+//                         reading itself is left untouched.
+//   setFrameType          the author changes the frame type only. The home
+//                         (frame tonic) and the intended centre do not change;
+//                         with no home chosen yet, the intended centre stays
+//                         unset and the home stays C.
+//
+// After any of them the frame's source is "author". The inferred centre is
+// never written by an edit (M3 analysis fills it), and no other action
+// changes the frame or the intended centre.
+function requireFrameType(type) {
+  if (!Object.hasOwn(FRAME_TYPES, type)) throw new RangeError(`Unknown frame type ${type}`)
 }
 
-export function setIntendedCentre(c, pc) {
-  if (pc !== null && !isValidPitchClass(pc)) throw new RangeError(`Invalid pitch class ${pc}`)
-  if (c.tonalCentre.intendedCentre === pc) return same(c)
-  return done({ ...c, tonalCentre: { ...c.tonalCentre, intendedCentre: pc } })
+function withHome(c, tonic, type) {
+  const tc = c.tonalCentre
+  const frame = { tonic, type, source: 'author' }
+  if (tc.intendedCentre === tonic && tc.frame.tonic === tonic && tc.frame.type === type && tc.frame.source === 'author') return same(c)
+  const reports = [report('frame', `Home is now ${PITCH_CLASS_NAMES[tonic]}, ${FRAME_TYPES[type].name}`)]
+  return done({ ...c, tonalCentre: { ...tc, frame, intendedCentre: tonic } }, reports)
+}
+
+export function setHome(c, { tonic, type = c.tonalCentre.frame.type }) {
+  if (!isValidPitchClass(tonic)) throw new RangeError(`Invalid home ${tonic}`)
+  requireFrameType(type)
+  return withHome(c, tonic, type)
+}
+
+export function applySuggestedCentre(c, { tonic, type }) {
+  if (!isValidPitchClass(tonic)) throw new RangeError(`Invalid suggested home ${tonic}`)
+  requireFrameType(type)
+  return withHome(c, tonic, type)
+}
+
+export function setFrameType(c, type) {
+  requireFrameType(type)
+  const tc = c.tonalCentre
+  if (tc.frame.type === type && tc.frame.source === 'author') return same(c)
+  const frame = { ...tc.frame, type, source: 'author' }
+  const reports = [report('frame', `Frame is now ${PITCH_CLASS_NAMES[frame.tonic]} ${FRAME_TYPES[type].name}`)]
+  return done({ ...c, tonalCentre: { ...tc, frame } }, reports)
 }
 
 // D1-R20 Quantising one tap pass. `taps` are { start, length } in ticks

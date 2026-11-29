@@ -10,7 +10,7 @@
 // everything returns the final state. The same seed gives the same result.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { NAV_ACTION_TYPES, assertInvariant, createEditor, dispatch, loopEnd, noteEnd, snapshot } from './index.js'
+import { NAV_ACTION_TYPES, assertInvariant, createEditor, cursorBar, dispatch, loopEnd, noteEnd, snapshot } from './index.js'
 import { FEELS, LOOP_BAR_OPTIONS, PLAYABLE_HIGH, PLAYABLE_LOW } from './constants.js'
 import { FRAME_TYPES } from './frame.js'
 import { rng } from './testHelpers.js'
@@ -46,8 +46,9 @@ function randomAction(r, s) {
     () => (r() < 0.2 ? { type: 'clear' } : { type: 'select', id: noteId() ?? 0 }),
     () => ({ type: 'setTempo', bpm: int(30, 170) + (r() < 0.2 ? 0.5 : 0) }),
     () => ({ type: 'setFeel', feel: pick(FEELS) }),
-    () => ({ type: 'setFrame', tonic: int(0, 11), frameType: pick(Object.keys(FRAME_TYPES)) }),
-    () => ({ type: 'setIntendedCentre', pitchClass: r() < 0.2 ? null : int(0, 11) }),
+    () => ({ type: 'setHome', pitchClass: int(0, 11), frameType: r() < 0.5 ? undefined : pick(Object.keys(FRAME_TYPES)) }),
+    () => ({ type: 'setFrameType', frameType: pick(Object.keys(FRAME_TYPES)) }),
+    () => ({ type: 'applySuggestedCentre', pitchClass: int(0, 11), frameType: pick(Object.keys(FRAME_TYPES)) }),
     () => ({
       type: 'rhythmPass',
       pitch: pitch(),
@@ -72,6 +73,12 @@ function checkState(s, where) {
   }
   assert.ok(s.selection === null || ns.some(n => n.id === s.selection), `${where}: selection ${s.selection} is not a note`)
   assert.ok(s.cursor >= 0 && s.cursor <= loopEnd(c), `${where}: cursor ${s.cursor} outside the loop`)
+  const bar = cursorBar(s)
+  assert.ok(bar >= 0 && bar < c.loopBars, `${where}: playback start bar ${bar} outside a ${c.loopBars}-bar loop`)
+  // AP 57: once set, the intended centre is the working frame's home.
+  const tc = c.tonalCentre
+  assert.ok(tc.intendedCentre === null || tc.intendedCentre === tc.frame.tonic, `${where}: intended centre and frame home disagree`)
+  assert.equal(tc.inferredCentre, null, `${where}: an edit wrote the inferred centre`)
 }
 
 function runSeed(seed) {

@@ -33,7 +33,10 @@ export function snapshot(state) {
 
 export const canUndo = state => state.past.length > 0
 export const canRedo = state => state.future.length > 0
-export const cursorBar = state => Math.floor(state.cursor / TICKS_PER_BAR)
+// The bar playback starts from (D1-R23, R38). Keyboard entry may leave the
+// cursor exactly at the loop end (D1-R19), which is not inside any bar; the
+// playback start bar is then the last bar, so it is always 0..loopBars-1.
+export const cursorBar = state => Math.min(Math.floor(state.cursor / TICKS_PER_BAR), state.composition.loopBars - 1)
 
 // Actions that are undoable edits. Each maps to an edit and to the selection
 // and cursor that follow it (D1-R24, R8).
@@ -72,8 +75,9 @@ const EDITS = {
   clear: s => ({ ...edits.clearNotes(s.composition), selection: null, label: 'clear melody' }),
   setTempo: (s, a) => ({ ...edits.setTempo(s.composition, a.bpm), label: 'tempo' }),
   setFeel: (s, a) => ({ ...edits.setFeel(s.composition, a.feel), label: 'feel' }),
-  setFrame: (s, a) => ({ ...edits.setFrame(s.composition, { tonic: a.tonic, type: a.frameType }), label: 'frame' }),
-  setIntendedCentre: (s, a) => ({ ...edits.setIntendedCentre(s.composition, a.pitchClass), label: 'home note' }),
+  setHome: (s, a) => ({ ...edits.setHome(s.composition, { tonic: a.pitchClass, type: a.frameType }), label: 'home note' }),
+  setFrameType: (s, a) => ({ ...edits.setFrameType(s.composition, a.frameType), label: 'frame type' }),
+  applySuggestedCentre: (s, a) => ({ ...edits.applySuggestedCentre(s.composition, { tonic: a.pitchClass, type: a.frameType }), label: 'apply suggested home' }),
   rhythmPass: (s, a) => {
     const r = edits.applyRhythmPass(s.composition, { taps: a.taps, step: s.gridStep, pitch: a.pitch })
     return { ...r, selection: r.newIds?.[0] ?? s.selection, label: 'rhythm pass' }

@@ -56,6 +56,10 @@ export function checkInvariant(c) {
   if (!tc || !isValidFrame(tc.frame)) problems.push('working frame missing or invalid')
   if (tc && tc.intendedCentre !== null && !isValidPitchClass(tc.intendedCentre)) problems.push('intended centre invalid')
   if (tc && tc.inferredCentre !== null && !isValidPitchClass(tc.inferredCentre)) problems.push('inferred centre invalid')
+  // AP 57 / spec section 5: the intended centre, once set, is the working
+  // frame's home; the starting frame has no intended centre.
+  if (tc && tc.intendedCentre !== null && tc.frame && tc.intendedCentre !== tc.frame.tonic) problems.push('intended centre differs from the working frame\'s home')
+  if (tc && tc.frame?.source === 'starting' && (tc.intendedCentre !== null || tc.frame.tonic !== 0 || tc.frame.type !== 'major-pentatonic')) problems.push('a starting frame must be C major pentatonic with no intended centre')
   const ids = new Set()
   c.notes.forEach((n, i) => {
     const tag = `note ${n.id} (${n.start}+${n.length})`

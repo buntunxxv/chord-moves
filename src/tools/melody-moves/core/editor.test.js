@@ -30,8 +30,9 @@ const SCENARIOS = {
   clear: () => [editor([[C4, 0, 6], [D4, 6, 6]], {}, { selection: 2, cursor: 6 }), { type: 'clear' }],
   setTempo: () => [editor([[C4, 0, 6]]), { type: 'setTempo', bpm: 132 }],
   setFeel: () => [editor([[C4, 0, 6]]), { type: 'setFeel', feel: 'swung-semiquavers' }],
-  setFrame: () => [editor([[C4, 0, 6]]), { type: 'setFrame', tonic: 2, frameType: 'minor' }],
-  setIntendedCentre: () => [editor([[C4, 0, 6]]), { type: 'setIntendedCentre', pitchClass: 9 }],
+  setHome: () => [editor([[C4, 0, 6]]), { type: 'setHome', pitchClass: 2, frameType: 'minor' }],
+  setFrameType: () => [editor([[C4, 0, 6]]), { type: 'setFrameType', frameType: 'major' }],
+  applySuggestedCentre: () => [editor([[C4, 0, 6]]), { type: 'applySuggestedCentre', pitchClass: 9, frameType: 'minor-pentatonic' }],
   rhythmPass: () => [editor([[D4, 0, 24], [E4, 36, 6]], { loopBars: 1 }), { type: 'rhythmPass', pitch: C4, taps: [{ start: 12, length: 6 }, { start: 36, length: 6 }] }],
 }
 
@@ -112,6 +113,45 @@ test('R19: keyboard entry places at the cursor and advances it one step', () => 
   assert.equal(s.cursor, 24)
   assert.equal(s.selection, 3)
 })
+
+// ---------- playback start bar (D1-R23, R38) with the cursor at the loop end ----------
+
+for (const bars of [1, 2, 4, 8]) {
+  test(`cursor bar, ${bars}-bar loop: keyboard entry keeps the end cursor, playback starts in the last bar`, () => {
+    let s = createEditor({ composition: comp([], { loopBars: bars }) })
+    s = run(s, { type: 'setGridStep', step: 12 })
+    for (let i = 0; i < bars * 4; i++) s = run(s, { type: 'placeAtCursor', pitch: C4 })
+    assert.equal(s.composition.notes.length, bars * 4)
+    assert.equal(s.cursor, bars * 48, 'the cursor stays at the exact loop end')
+    assert.equal(cursorBar(s), bars - 1, 'playback start bar is the last bar, never a bar that does not exist')
+    // One more key does nothing, reports it, and the bar stays valid.
+    const more = dispatch(s, { type: 'placeAtCursor', pitch: D4 })
+    assert.equal(more.changed, false)
+    assert.deepEqual(more.reports.map(r => r.message), ['At the loop end'])
+    assert.equal(cursorBar(more.state), bars - 1)
+    // Undo of the last entry brings the cursor back inside the last bar.
+    const u = undo(s).state
+    assert.equal(u.cursor, bars * 48 - 12)
+    assert.equal(cursorBar(u), bars - 1)
+    // Every cursor position in the loop gives a bar inside the loop.
+    for (let t = 0; t <= bars * 48; t += 3) {
+      const b = cursorBar({ ...s, cursor: t })
+      assert.ok(b >= 0 && b < bars, `tick ${t} -> bar ${b}`)
+    }
+  })
+
+  test(`cursor bar, ${bars}-bar loop: changing the loop length with the cursor at the end keeps a valid bar`, () => {
+    let s = createEditor({ composition: comp([], { loopBars: bars }) })
+    s = run(s, { type: 'setGridStep', step: 12 })
+    for (let i = 0; i < bars * 4; i++) s = run(s, { type: 'placeAtCursor', pitch: C4 })
+    for (const next of [1, 2, 4, 8]) {
+      const r = run(s, { type: 'setLoopBars', bars: next })
+      assert.ok(r.cursor <= next * 48, `cursor ${r.cursor} within ${next} bars`)
+      assert.ok(cursorBar(r) >= 0 && cursorBar(r) < next, `${bars} -> ${next} bars: bar ${cursorBar(r)}`)
+      if (next > bars) assert.equal(cursorBar(r), bars, 'after lengthening, playback starts at the first new bar')
+    }
+  })
+}
 
 test('R25: Prev and Next select in time order; with nothing selected, from the cursor', () => {
   let s = editor([[C4, 0, 6], [D4, 12, 6], [E4, 24, 6]], {}, { cursor: 12 })

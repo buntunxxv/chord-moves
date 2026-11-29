@@ -1,11 +1,17 @@
-// Tonal-centre model (AP 48, 57). Three separate values:
-//   frame           the working frame used for every description. It starts
-//                   as C major pentatonic with source "starting", and changes
-//                   only through an explicit author action (source "author").
-//   intendedCentre  the author's intended home (a pitch class), or null.
-//   inferredCentre  a reading inferred from the melody (filled by analysis in
-//                   M3). Nothing in M1 writes it, and no edit ever changes the
-//                   frame or a centre: the first note is never taken as home.
+// Tonal-centre model (AP 48, 57; Product Specification section 5). Three
+// separate values, never merged:
+//   frame           the working frame, home (tonic) + frame type, used for
+//                   every description. It starts as C major pentatonic with
+//                   source "starting" and changes only through an explicit
+//                   author action (source "author"): setHome,
+//                   applySuggestedCentre or setFrameType in edits.js.
+//   intendedCentre  the author's intended home (a pitch class), or null until
+//                   the author chooses a home or applies a suggestion. Set in
+//                   the same action as the frame's home, so when set it is
+//                   always the working frame's home (checked by the invariant).
+//   inferredCentre  a reading inferred from the melody, filled by analysis in
+//                   M3. No edit writes it, and it never changes the other two.
+// The first note is never taken as home: no note edit touches these values.
 import { pitchClass, inPlayableRange } from './pitch.js'
 
 export const FRAME_TYPES = Object.freeze({

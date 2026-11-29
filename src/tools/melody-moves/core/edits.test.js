@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {
   applyRhythmPass, assertInvariant, checkInvariant, clearNotes, createComposition, deleteNote,
   lengthenNote, loopChangeEffects, moveNoteBy, moveNoteTo, movePitch, placeNote, quantiseTaps,
-  rhythmPassEffects, setFeel, setFrame, setIntendedCentre, setLoopBars, setNoteEnd, setNotePitch,
+  rhythmPassEffects, setFeel, setLoopBars, setNoteEnd, setNotePitch,
   setTempo, shortenNote,
 } from './index.js'
 import { PLAYABLE_HIGH, PLAYABLE_LOW } from './constants.js'
@@ -258,12 +258,9 @@ test('tempo is 40–160; typed values are rounded and held inside the range', ()
   assert.deepEqual(messages(setTempo(createComposition({ tempo: 40 }), 10)), ['40 BPM is the slowest'])
 })
 
-test('feel and frame changes are explicit and validated', () => {
+test('feel changes are explicit and validated (tonal-centre actions: frame.test.js)', () => {
   assert.equal(ok(setFeel(createComposition(), 'swung-quavers')).composition.feel, 'swung-quavers')
   assert.throws(() => setFeel(createComposition(), 'shuffle'), /Unknown feel/)
-  const f = ok(setFrame(createComposition(), { tonic: 9, type: 'minor-pentatonic' }))
-  assert.deepEqual(f.composition.tonalCentre.frame, { tonic: 9, type: 'minor-pentatonic', source: 'author' })
-  assert.equal(ok(setIntendedCentre(createComposition(), 7)).composition.tonalCentre.intendedCentre, 7)
 })
 
 test('giving a pitch changes only the pitch', () => {
