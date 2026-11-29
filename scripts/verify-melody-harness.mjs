@@ -11,13 +11,22 @@
 import { spawn } from 'node:child_process'
 import { chromium, devices } from 'playwright'
 
-const PORT = 4184
+// 4189: not used by any other check (verify-demo uses 4184 and leaves its
+// preview server running for the rest of the CI job).
+const PORT = 4189
 const BASE = `http://localhost:${PORT}`
 const URL_ = `${BASE}/melody-moves`
 const server = spawn('npx', ['vite', 'preview', '--outDir', 'dist-melody-on', '--port', String(PORT), '--strictPort'], { stdio: 'pipe', detached: true })
+let serverOutput = ''
 await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error('preview server did not start')), 30000)
-  server.stdout.on('data', d => { if (String(d).replace(/\x1b\[[0-9;]*m/g, '').includes(`:${PORT}`)) { clearTimeout(timer); resolve() } })
+  const timer = setTimeout(() => reject(new Error(`preview server did not start on port ${PORT}:\n${serverOutput}`)), 30000)
+  const onData = d => {
+    serverOutput += String(d)
+    if (String(d).replace(/\x1b\[[0-9;]*m/g, '').includes(`:${PORT}`)) { clearTimeout(timer); resolve() }
+  }
+  server.stdout.on('data', onData)
+  server.stderr.on('data', onData)
+  server.on('exit', code => { clearTimeout(timer); reject(new Error(`preview server exited (${code}) on port ${PORT}:\n${serverOutput}`)) })
 })
 const stopServer = () => { try { process.kill(-server.pid) } catch {} }
 
