@@ -48,6 +48,11 @@ So melody attacks and releases are booked 13.4 ms early (`KEYS_CHAIN_LATENCY_SEC
 - What remains is the natural decay, through the shared reverb, of sound already played (approved by the founder, 29 Nov). It is about −22 dB at 35–85 ms after stop and silent by 0.8 s. For comparison, an ordinary note release is −4.5 dB at the same point.
 - No new attack or click after Stop: a click booked 35 ms after Stop adds −107 dBFS.
 - **Stop also stops previews.** Previews have their own voice (`player.js`), and a sounding preview is −24 dB within 35–85 ms of Stop.
+- **Requests still waiting for unlock.** Unlocking audio is asynchronous (D1-R42), so `player.js` keeps two counters:
+  - every Stop bumps an epoch, so a Play or preview requested before it never sounds after it, even if its unlock completes later;
+  - every Play takes a sequence number, so only the newest pending Play can start.
+
+  Previews don't cancel each other, and requests made after a Stop work normally. Regression tests use a deliberately delayed unlock.
 
 **No private interfaces.** An earlier draft built the click bus on the private `rawContext._nativeContext`, after a "click heard after Stop" result. That result came from the shared reverb's random impulse response, which differs on every page; once the renders were seeded the effect disappeared. Through the public `rawContext` the booked click is silent, so the private access was removed.
 
@@ -79,7 +84,7 @@ So melody attacks and releases are booked 13.4 ms early (`KEYS_CHAIN_LATENCY_SEC
 | Check | Where | Runs |
 |---|---|---|
 | Playback edge cases (AP 80): loop, count-in, start bar, swing, tempo change, feel change, sustained notes, loop end, stop, restart × 5, every R40 edit ahead/inside/behind plus undo/redo; audible vs booked position at loop boundaries; loop shortened behind the actual playhead (click off and on, sparse, empty bars, empty loop, next pass booked); bounded bookkeeping | `playback/engine.test.js` | `npm test`, plain Node, real scheduler at its real 0.1 s window |
-| Stop stops previews; unlock inside the gesture | `playback/player.test.js` | `npm test` |
+| Stop stops previews; unlock inside the gesture; requests pending on a delayed unlock: invalidated by Stop, older Play never overrides newer, fresh requests after Stop work | `playback/player.test.js` | `npm test` |
 | Real backend: no device storage; demo sandbox never "saved on this device" | `storage.sandbox.test.js` | `npm test` |
 | Storage failures: unavailable, temporary storage, read failing with writes working, save before load, failed write, quota, read-back mismatch, 7 kinds of unreadable data, recovery copy failing 3 ways, validation, language | `storage.test.js` | `npm test` |
 | MIDI round trip, tick-exact, swing on/off identical, empty, wording | `midi.test.js` | `npm test` |
