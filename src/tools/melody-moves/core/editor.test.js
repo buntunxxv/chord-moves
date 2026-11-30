@@ -7,7 +7,7 @@ import {
   snapshot, undo,
 } from './index.js'
 import { HISTORY_LIMIT } from './constants.js'
-import { comp, C4, D4, E4, G4, A4, notesOf } from './testHelpers.js'
+import { comp, C4, D4, E4, G4, A4, notesOf, REC, harmony, chordsOf } from './testHelpers.js'
 
 const editor = (specs, overrides = {}, state = {}) => ({ ...createEditor({ composition: comp(specs, overrides) }), ...state })
 const run = (s, ...actions) => actions.reduce((st, a) => dispatch(st, a).state, s)
@@ -34,6 +34,18 @@ const SCENARIOS = {
   setFrameType: () => [editor([[C4, 0, 6]]), { type: 'setFrameType', frameType: 'major' }],
   applySuggestedCentre: () => [editor([[C4, 0, 6]]), { type: 'applySuggestedCentre', pitchClass: 9, frameType: 'minor-pentatonic' }],
   rhythmPass: () => [editor([[D4, 0, 24], [E4, 36, 6]], { loopBars: 1 }), { type: 'rhythmPass', pitch: C4, taps: [{ start: 12, length: 6 }, { start: 36, length: 6 }] }],
+  // Chord edits (M2 PR 2): each scenario has a side effect where the edit can have one.
+  addChord: () => [editor([[C4, 0, 6]], harmony([['C', 0, 48]]), { selection: 1 }), { type: 'addChord', start: 24, length: 48, record: REC.G7 }],
+  replaceChord: () => [editor([], harmony([['C', 0, 48]])), { type: 'replaceChord', id: 1, record: REC.Am }],
+  changeVoicingChoice: () => [editor([], harmony([['C', 0, 48]])), { type: 'changeVoicingChoice', id: 1, record: REC['C Drop-2'] }],
+  changeBass: () => [editor([], harmony([['C', 0, 48]])), { type: 'changeBass', id: 1, record: REC['C/E'] }],
+  deleteChord: () => [editor([], harmony([['C', 0, 48], ['F', 48, 48]])), { type: 'deleteChord', id: 1 }],
+  moveChordTo: () => [editor([], harmony([['C', 0, 48], ['F', 48, 48]])), { type: 'moveChordTo', id: 2, start: 24 }],
+  moveChordBy: () => [editor([], harmony([['C', 0, 24], ['F', 48, 24]])), { type: 'moveChordBy', id: 1, direction: 1, step: 12 }],
+  setChordLength: () => [editor([], harmony([['C', 0, 24], ['F', 48, 24]])), { type: 'setChordLength', id: 1, length: 96 }],
+  chordLonger: () => [editor([], harmony([['C', 0, 24]])), { type: 'chordLonger', id: 1, step: 12 }],
+  chordShorter: () => [editor([], harmony([['C', 0, 48]])), { type: 'chordShorter', id: 1, step: 12 }],
+  clearHarmony: () => [editor([[C4, 0, 6]], harmony([['C', 0, 48], ['F', 48, 48]])), { type: 'clearHarmony' }],
 }
 
 test('every edit action type has an undo/redo scenario', () => {
@@ -218,4 +230,43 @@ test('undo and redo report what they did', () => {
   assert.deepEqual(undo(s).reports.map(r => r.message), ['Undone: place'])
   assert.deepEqual(redo(undo(s).state).reports.map(r => r.message), ['Redone: place'])
   assert.equal(undo(createEditor()).changed, false)
+})
+
+
+// ---------- chord edits as undo steps (M2 PR 2) ----------
+
+test('a chord edit with side effects is one undo step: undo restores every chord exactly', () => {
+  const [s, a] = SCENARIOS.addChord()
+  const r = dispatch(s, a)
+  assert.deepEqual(chordsOf(r.state.composition), [['C', 0, 24], ['G7', 24, 48]], 'C shortened to end where G7 starts')
+  assert.equal(r.state.selection, 1, 'the note selection is untouched')
+  const u = undo(r.state).state
+  assert.deepEqual(u.composition, s.composition, 'the earlier chord and its record come back exactly')
+  assert.equal(u.past.length, 0)
+})
+
+test('loop shortening trims and removes chords in the same undo step (D1-R9)', () => {
+  const s = editor([[C4, 0, 6]], { loopBars: 2, ...harmony([['C', 0, 36], ['F', 36, 48], ['G7', 84, 12]]) })
+  const r = dispatch(s, { type: 'setLoopBars', bars: 1 })
+  assert.deepEqual(chordsOf(r.state.composition), [['C', 0, 36], ['F', 36, 12]], 'F keeps a crotchet before the new end; G7 is removed')
+  assert.deepEqual(undo(r.state).state.composition, s.composition)
+})
+
+test('a voicing or bass change stores the resolved record; undo restores the old one without recomputing', () => {
+  const s = editor([], harmony([['C', 0, 48]]))
+  const v = dispatch(s, { type: 'changeVoicingChoice', id: 1, record: REC['C Drop-2'] }).state
+  assert.equal(v.composition.harmony[0].chord.stored.voicingChoice, 1)
+  assert.deepEqual(v.composition.harmony[0].chord, REC['C Drop-2'])
+  const b = dispatch(v, { type: 'changeBass', id: 1, record: REC['C/E'] }).state
+  assert.equal(b.composition.harmony[0].chord.identity.symbol, 'C/E')
+  assert.deepEqual(undo(undo(b).state).state.composition.harmony[0].chord, REC.C)
+})
+
+test('a chord edit naming a missing chord does nothing and adds no undo step', () => {
+  const s = editor([], harmony([['C', 0, 48]]))
+  for (const a of [{ type: 'deleteChord', id: 9 }, { type: 'moveChordBy', id: undefined, direction: 1 }]) {
+    const r = dispatch(s, a)
+    assert.equal(r.changed, false)
+    assert.equal(r.state, s)
+  }
 })

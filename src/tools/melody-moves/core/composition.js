@@ -1,7 +1,8 @@
 // Composition model (AP 36, 40): a monophonic melody of notes, each with a
 // pitch (MIDI), a start and a length in ticks (12 per crotchet; a note may
 // cross a barline), over a loop of 1, 2, 4 or 8 bars of 4/4, with a tempo,
-// a playback feel and the tonal-centre model.
+// a playback feel and the tonal-centre model. Harmony (M2) is an optional
+// list of chords over the same loop (harmony.js).
 //
 // Data is plain and never mutated: every operation returns a new object, so
 // a saved snapshot is a full state that undo can restore exactly.
@@ -13,6 +14,7 @@ import {
   MIN_NOTE_TICKS, TEMPO_MAX, TEMPO_MIN, TICKS_PER_BAR,
 } from './constants.js'
 import { createTonalCentre, isValidFrame, isValidPitchClass } from './frame.js'
+import { checkHarmony, sortChords } from './harmony.js'
 import { inPlayableRange } from './pitch.js'
 
 export function createComposition(overrides = {}) {
@@ -23,9 +25,11 @@ export function createComposition(overrides = {}) {
     feel: DEFAULT_FEEL,
     tonalCentre: createTonalCentre(),
     nextId: 1,
+    harmony: [],
+    nextChordId: 1,
     ...overrides,
   }
-  return { ...c, notes: sortNotes(c.notes) }
+  return { ...c, notes: sortNotes(c.notes), harmony: sortChords(c.harmony) }
 }
 
 export const loopEnd = c => c.loopBars * TICKS_PER_BAR
@@ -78,6 +82,7 @@ export function checkInvariant(c) {
       else if (noteEnd(n) > next.start) problems.push(`${tag}: overlaps note ${next.id}`)
     }
   })
+  problems.push(...checkHarmony(c))
   return problems
 }
 

@@ -16,6 +16,8 @@ import { FEELS, GRID_STEP_VALUES, LOOP_BAR_OPTIONS, MIN_NOTE_TICKS, TEMPO_MAX, T
 import { findNote, loopEnd, nextNoteAfter, noteEnd, sortNotes } from './composition.js'
 import { FRAME_TYPES, frameStep, isValidPitchClass } from './frame.js'
 import { PITCH_CLASS_NAMES, inPlayableRange, pitchName } from './pitch.js'
+import { harmonyForLoop, loopChangeChordEffects } from './chordEdits.js'
+import { chordSymbol } from './harmony.js'
 
 const same = (composition, reports = []) => ({ composition, changed: false, reports })
 const done = (composition, reports = [], extra = {}) => ({ composition, changed: true, reports, ...extra })
@@ -186,12 +188,15 @@ export function deleteNote(c, id) {
 }
 
 // D1-R9 What shortening the loop to `bars` would change, for the
-// confirmation that names it. Lengthening changes no note.
+// confirmation that names it. Lengthening changes no note or chord.
 export function loopChangeEffects(c, bars) {
   const L = bars * TICKS_PER_BAR
+  const chords = loopChangeChordEffects(c, bars)
   return {
     removed: c.notes.filter(n => n.start >= L),
     trimmed: c.notes.filter(n => n.start < L && noteEnd(n) > L),
+    chordsRemoved: chords.removed,
+    chordsTrimmed: chords.trimmed,
   }
 }
 
@@ -201,7 +206,7 @@ export function setLoopBars(c, bars) {
   if (!LOOP_BAR_OPTIONS.includes(bars)) throw new RangeError(`Loop length ${bars} is not 1, 2, 4 or 8 bars`)
   if (bars === c.loopBars) return same(c)
   const L = bars * TICKS_PER_BAR
-  const { removed, trimmed } = loopChangeEffects(c, bars)
+  const { removed, trimmed, chordsRemoved, chordsTrimmed } = loopChangeEffects(c, bars)
   const notes = c.notes
     .filter(n => n.start < L)
     .map(n => (noteEnd(n) > L ? { ...n, length: L - n.start } : n))
@@ -209,7 +214,9 @@ export function setLoopBars(c, bars) {
   const reports = [report('loop', `Loop is now ${plural(bars, 'bar')}`)]
   if (removed.length) reports.push(report('removed', `Removed ${plural(removed.length, 'note')} after the new loop end: ${removed.map(n => pitchName(n.pitch)).join(', ')}`))
   if (trimmed.length) reports.push(report('shortened', `Shortened ${trimmed.map(n => pitchName(n.pitch)).join(', ')} to end at the new loop end`))
-  return done({ ...c, loopBars: bars, notes }, reports)
+  if (chordsRemoved.length) reports.push(report('removed', `Removed ${plural(chordsRemoved.length, 'chord')} at the new loop end: ${chordsRemoved.map(chordSymbol).join(', ')}`))
+  if (chordsTrimmed.length) reports.push(report('shortened', `Shortened ${chordsTrimmed.map(chordSymbol).join(', ')} to end at the new loop end`))
+  return done({ ...c, loopBars: bars, notes, harmony: harmonyForLoop(c, bars) }, reports)
 }
 
 // D1-R12 Clear melody.

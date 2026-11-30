@@ -53,3 +53,12 @@ test('AP 32 wording', () => {
     describeConfirmation('rhythmPass', { taps: [{ start: 0, length: 6 }], step: 6, pitch: 60 }, comp([[62, 0, 6]], 1)),
   ]) assert.doesNotMatch(d.message, BANNED)
 })
+
+test('loop shortening names the chords it would remove or trim too (M2 PR 2, D1-R9)', async () => {
+  const { harmony } = await import('../core/testHelpers.js')
+  const c = createComposition({ loopBars: 2, ...harmony([['C', 0, 36], ['F', 36, 48], ['G7', 84, 12]]) })
+  const d = describeConfirmation('loop', { bars: 1 }, c)
+  assert.equal(d.message, 'Shortening to 1 bar will remove 1 chord (G7) and trim F.')
+  const onlyChords = createComposition({ loopBars: 2, ...harmony([['C', 0, 96]]) })
+  assert.equal(describeConfirmation('loop', { bars: 1 }, onlyChords).message, 'Shortening to 1 bar will trim C.', 'chords alone still need asking')
+})

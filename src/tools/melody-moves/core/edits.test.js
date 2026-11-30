@@ -216,7 +216,7 @@ test('R9: lengthening the loop adds empty bars and changes no note', () => {
   const r = ok(setLoopBars(c, 2))
   assert.equal(r.composition.loopBars, 2)
   assert.deepEqual(r.composition.notes, c.notes)
-  assert.deepEqual(loopChangeEffects(c, 2), { removed: [], trimmed: [] })
+  assert.deepEqual(loopChangeEffects(c, 2), { removed: [], trimmed: [], chordsRemoved: [], chordsTrimmed: [] })
 })
 
 test('R9: shortening removes notes starting at or after the new end and trims notes crossing it, reported', () => {
@@ -230,7 +230,7 @@ test('R9: shortening removes notes starting at or after the new end and trims no
 })
 
 test('R9: removing only empty bars needs no confirmation (no effects)', () => {
-  assert.deepEqual(loopChangeEffects(comp([[C4, 0, 48]], { loopBars: 4 }), 1), { removed: [], trimmed: [] })
+  assert.deepEqual(loopChangeEffects(comp([[C4, 0, 48]], { loopBars: 4 }), 1), { removed: [], trimmed: [], chordsRemoved: [], chordsTrimmed: [] })
 })
 
 test('R10: no note starts before tick 0 or extends past the loop end', () => {
