@@ -77,22 +77,23 @@ Use the Preview link (Vercel Authentication, or a share link). No recordings or 
 |---|---|---|---|
 | MM-01: natural first-beat taps lost on the iPhone (21 of 24 captured) | The transport rejected every tap before the pass start. The core already puts an early tap on beat 1, and later beats tolerated early taps (down to −33 ms on the iPhone); beat 1 had no tolerance at all | `earlyTapWindow`: min(50 ms, half a grid step through the feel). The tap keeps its true time | `interaction.test.js` (every tempo, feel and step lands on beat 1; reported as early), `transport.test.js` (window edge exact, count-in still ignored, one pass), browser: a tap 20–25 ms before the pass |
 | MM-02: the ruler scrolled out of view | The grid's scroll box is a flex container. Its columns were stretched only to the box's visible height (303 px on a phone), and a sticky element cannot leave its column, so the ruler left after about 260 px of scrolling. Reproduced in Chromium | `alignItems: 'flex-start'`: the columns take their full height | Browser, phone and iPad: ruler at the top at 0, 150, 400, 900 px and the bottom; the ruler still sets the cursor there |
-| MM-03: after lock and unlock on the iPad (Safari 15), Play stayed silent | Probable, not provable without the device: the shared helper restarts a context that claims to run by awaiting suspend() and then calling resume() outside the gesture, which older WebKit refuses; and a resume() that never settles was awaited without limit | `playback/gestureAudio.js`: suspend and resume back to back inside the gesture; stalled-clock detection; at most 1.5 s wait; nothing booked on a stopped clock; audio log. The shared helper (other tools) is unchanged | `gestureAudio.test.js` (12, with a fake context that only resumes inside a gesture), `player.test.js`, browser: hidden and suspended, then one Play restarts; flagged context cycled and plays |
+| MM-03: after lock and unlock on the iPad (Safari 15), Play stayed silent. **Deferred: known issue, device retest later** | Probable, not provable without the device: the shared helper restarts a context that claims to run by awaiting suspend() and then calling resume() outside the gesture, which older WebKit refuses; and a resume() that never settles was awaited without limit | `playback/gestureAudio.js`: suspend and resume back to back inside the gesture; stalled-clock detection; at most 1.5 s wait; nothing booked on a stopped clock; audio log. The shared helper (other tools) is unchanged | `gestureAudio.test.js` (12, with a fake context that only resumes inside a gesture), `player.test.js`, browser: hidden and suspended, then one Play restarts; flagged context cycled and plays |
 
 ## Focused device retest (after MM-01 to MM-03)
 
 Use the new preview. Note ✓ or what happened.
 
-**MM-03, iPad (Safari 15.6.8) first, then iPhone:**
-1. Play. Lock the screen during playback. Wait 10 s. Unlock. Tap Play once: sound and playhead return without a reload.
-2. Repeat with a 60 s lock, and once with Stop pressed before locking.
-3. After each, open **Audio diagnostics**, tap **Copy audio log**, and paste it into the PR (it shows whether the context was interrupted, cycled, and running).
-4. If Play is still silent: tap Play a second time and note what happens, then copy the log.
-5. Switch to another app and back, then Play (previously passing).
+**MM-03 is deferred (founder decision, 30 Nov).** The older iPad's lock-and-unlock recovery is a known issue, to be retested and fixed later. The gesture-safe audio restart (`playback/gestureAudio.js`) stays in, because it is covered by tests and every Play on the iPhone goes through it. The iPad steps for when MM-03 is picked up again:
+1. Play. Lock the screen during playback for 10 s, then 60 s, and once with Stop pressed first. Unlock and tap Play once.
+2. After each, open **Audio diagnostics**, tap **Copy audio log**, and paste it into the issue.
 
-**MM-01, both devices:** 1 bar, 90 BPM, quaver grid, Tap rhythm, four natural taps on the beats. Three passes each. Record the count and the timing line. Expect 4 of 4, with the first tap sometimes shown as early (negative).
+**Required on the iPhone; the iPad is optional for MM-01 and MM-02.**
+
+**Audio smoke check, iPhone (the new restart path):** lock during playback, unlock, tap Play once: sound returns (passed before; check that it still does). Switch to another app and back, then Play.
+
+**MM-01, iPhone (iPad optional):** 1 bar, 90 BPM, quaver grid, Tap rhythm, four natural taps on the beats. Three passes each. Record the count and the timing line. Expect 4 of 4, with the first tap sometimes shown as early (negative).
 - One pass tapping beat 1 clearly late, and one tapping during the count-in only: the count-in taps are still ignored.
 
-**MM-02, both devices, portrait and landscape:** scroll the grid to the highest and lowest pitches: the ruler stays at the top. Tap the ruler on beat 3 while scrolled to the bottom: the cursor moves there.
+**MM-02, iPhone in portrait and landscape (iPad optional):** scroll the grid to the highest and lowest pitches: the ruler stays at the top. Tap the ruler on beat 3 while scrolled to the bottom: the cursor moves there.
 
 **Smoke checks:** steps 1, 5, 6 and 7 of the checklist above, Clear melody, and Export MIDI.
