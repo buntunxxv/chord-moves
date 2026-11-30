@@ -550,7 +550,7 @@ export default function ChordDice() {
           )}
 
           {stage === 'result' && finished && (
-            <div className="cd-stage__panel cd-result" role="tabpanel" id="cd-panel-result" aria-labelledby="cd-tab-result">
+            <div className={`cd-stage__panel cd-result${status === 'done' ? ' cd-result--done' : ''}`} role="tabpanel" id="cd-panel-result" aria-labelledby="cd-tab-result">
               <div className="cd-result__answer">
                 {status === 'done' && <SuccessMark className="cd-success" detail={successLine(chord, { start: round.start, namedAs: answered?.equivalent ? answered.chosen : null })} />}
                 <p className="cd-result__name">{chord.name}</p>
