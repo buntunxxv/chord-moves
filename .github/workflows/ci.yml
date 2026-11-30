@@ -23,6 +23,23 @@ jobs:
       # browser globals (AP 83), then the import scan (AC-33). Includes the
       # randomised undo/redo runs (AP 79).
       - run: npm run test:melody-core
+      # Chord Moves' own verification scripts (M2 PR 1, AP 128 H), unchanged:
+      # chord data vs Tonal (a report: it lists the 150 spelling-only
+      # differences and always exits 0; the enforcing checks are the
+      # catalogue steps below), preview and playback, MIDI export (voiced
+      # Drop-2/Split and slash), MIDI import, chord-name formatting, and no
+      # playback drift. M2 reads Chord Moves data, so these guard it.
+      - run: npm run test:chord-moves-scripts
+      # The Melody Moves chord catalogue is generated from CHORD_DATA and
+      # Tonal; it fails if the committed file differs from its sources
+      # (AP 128 A), or if any stored pitch class differs from Tonal's.
+      - run: npm run test:chord-catalogue
+      # Shared progression reader and resolver (M2 PR 1; AP 43, AP 129,
+      # AP 130), in plain Node: sounding-voicing parity with Chord Moves'
+      # computePlaybackProgression for all 14,739 builder chords free and
+      # Pro, loose and malformed imports, read-only access, the contract
+      # with Chord Moves' stored format; then the browser-free scan.
+      - run: npm run test:shared-progression
       # Production build: VITE_MELODY_MOVES unset, so Melody Moves is off.
       - run: npm run build
       # Release safety (AP 68): the off build holds no Melody Moves code.
