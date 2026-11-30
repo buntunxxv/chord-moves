@@ -25,14 +25,16 @@ import ThemeToggle from './components/ThemeToggle'
 import LearnPath from './components/LearnPath'
 import OverlayPage from './components/OverlayPage'
 import SuiteMenuLinks from './app/SuiteMenuLinks'
-import SiteLink from './app/SiteLink'
+import { DEMO_PATH, LIBRARY_PATH, UPGRADE_PATH } from './app/sites'
+import { clearProLoginFor } from './app/proLogin'
+import { PRO_NAME } from './app/brand'
 import { useDismissOnOutsidePress } from './hooks/useDismiss'
 import { safeStorage } from './utils/safeStorage'
 import './App.css'
 
 const PROGRESSION_LIMIT = 4
 const PROGRESSION_STORAGE_KEY = 'chordMovesProgression'
-const PROGRESSION_TEASER = 'Longer progressions are coming in Chord Moves Pro.'
+const PROGRESSION_TEASER = `Longer progressions are coming in ${PRO_NAME}.`
 // How long the one-step "Undo" after a template load stays available before
 // it silently expires -- it also clears sooner, immediately, on any other
 // progression-mutating action (see clearLoadUndo's call sites below).
@@ -236,9 +238,9 @@ export default function App({ demo = false }) {
     })
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
-        if (data && data.isPro === false) {
-          safeStorage.removeItem('cm_tier')
-          safeStorage.removeItem('cm_pro_email')
+        // Only if this email is still the one signed in: a newer unlock made
+        // while the check was in flight must survive the old "not Pro".
+        if (data && data.isPro === false && clearProLoginFor(safeStorage, email)) {
           setIsPro(false)
         }
       })
@@ -366,11 +368,17 @@ export default function App({ demo = false }) {
   // shape), always position 1 since no "selected position" exists for an
   // arbitrary progression chord. Resolves to null for a name the pipeline
   // can't parse (e.g. a slash chord in the progression) or with no curated
-  // shape -- in that case the builder's own live root/shape/positions below
-  // are used unchanged for that beat, same "acceptable simplification, not
-  // a silent wrong answer" precedent already used for referenceGuitarShape.
+  // shape. While anything is playing, every guitar prop the dock gets is the
+  // sounding chord's: with no shape for it, the Guitar tab says so
+  // (guitarMissingNotice) rather than falling back to the builder's shape,
+  // which would put the builder chord's fingering under the sounding chord's
+  // name. The builder's slash/inversion flags are about the builder chord,
+  // so they don't apply during playback either.
   const playingChordLookup = playingChordName ? guitarShapeForChordName(playingChordName) : null
   const playingGuitarShape = playingChordLookup?.shape ?? null
+  const guitarMissingNotice = playingChordName && !playingGuitarShape
+    ? `No guitar shape for ${formatChordName(playingChordName)} yet`
+    : null
 
   // Suggested-chord preview only makes sense for the chord it was shown under
   useEffect(() => {
@@ -799,7 +807,7 @@ export default function App({ demo = false }) {
               <img src={resolvedTheme === 'dark' ? '/kynda-logo-white.png' : '/kynda-logo-full.png'} alt="Kynda Learning" />
             </a>
             <span className="app__header-divider" aria-hidden="true" />
-            <SiteLink to="/tools" className="app__suite-link">Tools</SiteLink>
+            <Link to={LIBRARY_PATH} className="app__suite-link">Tools</Link>
           </div>
           <div className="app__header-tool">
             <button
@@ -896,11 +904,11 @@ export default function App({ demo = false }) {
                     page reachable only by typing the URL. */}
                 {isPro
                   ? (
-                    <Link to="/upgrade" className="app__pro-badge">
+                    <Link to={UPGRADE_PATH} className="app__pro-badge">
                       Pro<span className="sr-only"> — unlocked on this device, manage</span>
                     </Link>
                   )
-                  : <Link to="/upgrade" className="app__upgrade-link">Upgrade <span>to Pro</span></Link>}
+                  : <Link to={UPGRADE_PATH} className="app__upgrade-link">Upgrade <span>to Pro</span></Link>}
               </div>
             </section>
 
@@ -1075,10 +1083,11 @@ export default function App({ demo = false }) {
         onKeysPositionChange={handleKeysPositionChange}
         guitarPositionIndex={guitarPositionIndex}
         onGuitarPositionChange={handleGuitarPositionChange}
-        root={playingGuitarShape ? playingChordLookup.root : displayRoot}
-        guitarShape={playingGuitarShape || guitarShapeToShow}
-        guitarSlashNotice={guitarSlashNotice}
-        guitarInversionUnavailable={guitarInversionUnavailable}
+        root={playingChordName ? (playingChordLookup?.root ?? displayRoot) : displayRoot}
+        guitarShape={playingChordName ? playingGuitarShape : guitarShapeToShow}
+        guitarSlashNotice={playingChordName ? false : guitarSlashNotice}
+        guitarInversionUnavailable={playingChordName ? false : guitarInversionUnavailable}
+        guitarMissingNotice={guitarMissingNotice}
         guitarPositions={playingChordName ? null : guitarPositions}
         isPro={isPro}
       />
@@ -1103,7 +1112,7 @@ export default function App({ demo = false }) {
               Start building
             </button>
             {!demo && (
-              <Link to="/demo" className="app__intro-watch">
+              <Link to={DEMO_PATH} className="app__intro-watch">
                 ▶ Watch it in action · 30s
               </Link>
             )}

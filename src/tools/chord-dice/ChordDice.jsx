@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import ToolShell from '../../app/ToolShell'
 import ToolsProSheet from '../../app/ToolsProSheet'
 import { readToolsPro, recheck, signOut } from '../../app/toolsPro'
+import { PRO_NAME } from '../../app/brand'
 import { logEvent } from '../../analytics/events'
 import { safeStorage } from '../../utils/safeStorage'
 import { BASSES, COLOURS, DIE_NAMES, LEVEL_CHOICES, facesFor, LEVEL_KEYS, changeOneDie, diceFor, displayNote, feedbackStyle, isProChord, needsPro, resolveChord, rollChord } from './faces'
@@ -313,7 +314,7 @@ export default function ChordDice() {
       if (!live || outcome !== 'removed') return
       setPro(readToolsPro(safeStorage))
       dropProWork()
-      setNotice('Pro is no longer on this device: that email no longer has Chord Moves Pro or current lessons.')
+      setNotice(`Pro is no longer on this device: that email no longer has ${PRO_NAME} or current lessons.`)
       logEvent('tools_pro_removed_on_recheck')
     })
     return () => { live = false }
@@ -527,7 +528,7 @@ export default function ChordDice() {
               <Piano selected={selected} onToggle={toggleKey} disabled={!chord} bassMark={bassOn ? bassMark : null} bassMode={bassMode} />
               <div className="cd-build__actions">
                 <button type="button" className="cd-btn cd-btn--quiet" disabled={!selected.length} aria-label="Hear my chord"
-                  onClick={() => audio.playChord(selectionVoicing(selected, bassOn ? bassMark : null), 'selection')}>
+                  onClick={() => audio.playChord(selectionVoicing(selected, bassOn ? bassMark : null, chord?.chromas[0] ?? null), 'selection')}>
                   <span className="cd-long" aria-hidden="true">Hear my chord</span><span className="cd-short" aria-hidden="true">Hear</span>
                 </button>
                 <button type="button" className="cd-btn cd-btn--ghost" disabled={!selected.length || finished}

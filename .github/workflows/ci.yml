@@ -19,7 +19,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # Melody Moves core (M1 PR 2): its tests in plain Node with no DOM or
+      # browser globals (AP 83), then the import scan (AC-33). Includes the
+      # randomised undo/redo runs (AP 79).
+      - run: npm run test:melody-core
+      # Production build: VITE_MELODY_MOVES unset, so Melody Moves is off.
       - run: npm run build
+      # Release safety (AP 68): the off build holds no Melody Moves code.
+      - run: node scripts/scan-melody-moves-off.mjs dist
       - run: npx playwright install --with-deps chromium
       # Forced-dark and blocked-storage rendering on every route; see the
       # header of scripts/verify-theme-rendering.mjs for what it proves.
@@ -30,12 +37,25 @@ jobs:
       # Rhythm Dice: renders 64 bars at 160 BPM through the lookahead
       # scheduler offline and checks every click is within +/-2 ms of the grid.
       - run: npm run test:clicks
+      # Melody Moves playback (M1 PR 3), rendered offline through the real
+      # scheduler, Keys synth and click: melody and click onsets within
+      # +/-2 ms over 8 bars at 160 BPM straight and swung, tempo change while
+      # playing, sustained notes, loop end, stop, and C3/C7 audible.
+      - run: npm run test:melody-playback
       # Rhythm Dice and Chord Dice are one screen: no scrolling or cut-off
       # content on any iPad size (both orientations) or an iPhone, in every view.
       - run: npm run test:layout
       # Chord Dice end to end: from the name, from the sound (nothing gives
       # the chord away while listening), keep, reload and reveal.
       - run: npm run test:chord-dice
+      # Release safety (AP 68): off -- /melody-moves and every path below go
+      # to /, no directory entry, every existing page renders; other paths as before.
+      - run: npm run test:release-off
+      # On build (as on previews): the scan must find Melody Moves (so the scan
+      # can fail), and a smoke test loads the route and every existing page.
+      - run: VITE_MELODY_MOVES=on npx vite build --outDir dist-melody-on
+      - run: node scripts/scan-melody-moves-off.mjs dist-melody-on --expect-present
+      - run: npm run test:release-on
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

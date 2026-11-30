@@ -7,6 +7,7 @@ import Results from './Results'
 import { DEFAULT_VOLUME, createRhythmAudio } from './audioEngine'
 import BottomSheet from '../../components/BottomSheet'
 import { readToolsPro, recheck, signOut } from '../../app/toolsPro'
+import { PRO_NAME } from '../../app/brand'
 import ToolsProSheet from '../../app/ToolsProSheet'
 import { safeStorage } from '../../utils/safeStorage'
 import { AVAILABLE_LEVEL_IDS, LEVELS, PRO_LEVEL_IDS, needsPro } from './faces'
@@ -16,7 +17,7 @@ import { buildMusicXml, downloadMusicXml, musicXmlFilename } from './musicxml'
 import ClassroomView from './ClassroomView'
 import { detectLag, reflect, scoreBar } from './scoring'
 import { KEYS, readKept, readNumber, readPhrase, readString, remove, write, writeKept, writePhrase } from './storage'
-import { barBoundaries, barSeconds, calibrationOffset, createPassSource, expectedOnsets, phraseOnsets } from './timeline'
+import { barBoundaries, barReadyToScore, barSeconds, calibrationOffset, createPassSource, expectedOnsets, phraseOnsets } from './timeline'
 import './RhythmDice.css'
 
 const MIN_BPM = 40
@@ -163,7 +164,7 @@ export default function RhythmDice() {
         setLocked(unlockedAll(4))
         return '4/4'
       })
-      setNotice('Pro is no longer on this device: that email no longer has Chord Moves Pro or current lessons.')
+      setNotice(`Pro is no longer on this device: that email no longer has ${PRO_NAME} or current lessons.`)
       logEvent('tools_pro_removed_on_recheck')
     })
     return () => { live = false }
@@ -369,8 +370,9 @@ export default function RhythmDice() {
     logEvent('rhythm_dice_hear_it', { bpm, metre: metreId })
   }
 
-  // Per-bar scoring for Once, Repeat and Read ahead. `s.bars[k]` is the bar
-  // played on pass k; read-ahead rolls each next bar as the previous starts.
+  // Per-bar scoring for Once, Repeat and Read ahead. Once and Repeat replay
+  // `bars[0]` every pass; in Read ahead `bars[k]` is the bar played on pass k,
+  // each next bar rolled as the previous starts.
   async function perform() {
     if (busy) return
     setNotice('')
@@ -408,7 +410,7 @@ export default function RhythmDice() {
       }
     }
     s.onFrame = t => {
-      while (s.scored < passes && bars[s.scored] && (mode !== 'readahead' || bars[s.scored + 1]) && t > s.firstBar + endOf(s.scored) + 0.03) {
+      while (s.scored < passes && barReadyToScore(mode, bars, s.scored) && t > s.firstBar + endOf(s.scored) + 0.03) {
         const k = s.scored
         const barStart = s.firstBar + k * barSec
         const lo = k === 0 ? -LEAD_IN : endOf(k - 1) - k * barSec

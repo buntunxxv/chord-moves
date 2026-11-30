@@ -2,11 +2,13 @@
 // ToolHome's directory grid and by suiteMenu.js's shared nav-menu links, so
 // adding, renaming, or reordering a tool never means updating two lists that
 // happen to agree today.
+import { MELODY_MOVES_ON, MELODY_MOVES_PATH } from './releaseFlags.js'
+
 export const TOOLS = [
   {
     name: 'Chord Moves',
     description: 'Build chord progressions and understand why each movement works.',
-    path: '/',
+    path: '/chordmoves',
     icon: '⌁',
   },
   {
@@ -39,4 +41,11 @@ export const TOOLS = [
     path: '/chord-scales',
     icon: '◎',
   },
+  // Listed only in builds with the Melody Moves flag on (previews until M7).
+  ...(MELODY_MOVES_ON ? [{
+    name: 'Melody Moves',
+    description: 'In development: write a melody, hear it and shape it.',
+    path: MELODY_MOVES_PATH,
+    icon: '♪',
+  }] : []),
 ]
