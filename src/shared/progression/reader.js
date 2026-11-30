@@ -8,7 +8,9 @@
 //   stored        the pitches Chord Moves stored and the voicing choice;
 //   sounding      the pitches Chord Moves plays, for a free and a Pro user,
 //                 from Chord Moves' own computePlaybackProgression: there is
-//                 no second voicing implementation (AP 70, AC-16).
+//                 no second voicing implementation (AP 70, AC-16). Each is
+//                 checked against the MIDI range after the voicing; one that
+//                 falls outside it is reported in `limitations`, never altered.
 // Melodic context, the fourth layer, needs a melody and starts in PR 2.
 //
 // Read-only by construction: it takes raw stored strings (or a getItem
@@ -128,6 +130,32 @@ export function classifySymbol(symbol) {
 
 const midiOf = names => names.map(n => Note.midi(n))
 
+export const VOICING_NAMES = Object.freeze(['Close', 'Drop-2', 'Split'])
+
+// The sounding pitches Chord Moves' voicing functions produce, checked
+// against what MIDI can represent (0 to 127), after the voicing is applied.
+// Stored pitches are checked on reading; a voicing can still move a note
+// outside the range (Drop-2 drops a note an octave near MIDI 0; Drop-2's bass
+// protection and Split lift notes an octave near MIDI 127). The notes are kept
+// exactly as Chord Moves produced them: nothing is transposed, removed or
+// substituted, and Chord Moves' functions are not changed. A voicing that
+// cannot be represented is reported as a limitation, and its `midi` holds
+// null where a note has no MIDI number, so a caller (playback, MIDI export)
+// must check `representable` before using it.
+function soundingLayer(notes, voicingIndex, who) {
+  const midi = midiOf(notes)
+  const outOfRange = []
+  notes.forEach((name, i) => {
+    const m = midi[i]
+    if (!Number.isInteger(m) || m < 0 || m > 127) outOfRange.push({ index: i, note: name })
+  })
+  const voicing = VOICING_NAMES[voicingIndex] ?? `voicing ${voicingIndex}`
+  const limitation = outOfRange.length
+    ? `${voicing} (${who}) gives ${outOfRange.map(o => o.note).join(', ')}, outside the MIDI range (0 to 127), so this voicing cannot be played or exported as it is; the chord's stored pitches are kept`
+    : null
+  return { notes, midi, voicing, representable: outOfRange.length === 0, outOfRange, limitation }
+}
+
 // One stored entry -> one record, or a rejection with reasons.
 export function readEntry(entry, index = 0) {
   const reasons = []
@@ -147,6 +175,9 @@ export function readEntry(entry, index = 0) {
   // Exactly what Chord Moves plays: its own function, given the entry as stored.
   const [free] = computePlaybackProgression([entry], false)
   const [pro] = computePlaybackProgression([entry], true)
+  // The voicing each entitlement plays, as computePlaybackProgression clamps it.
+  const soundFree = soundingLayer(free.notes, Math.min(voicingChoice, 0), 'free')
+  const soundPro = soundingLayer(pro.notes, Math.min(voicingChoice, 2), 'Pro')
   const record = {
     index,
     status: 'ok',
@@ -163,10 +194,10 @@ export function readEntry(entry, index = 0) {
     },
     construction: id.construction,
     stored: { notes: [...notes], midi: midiOf(notes), pcs: sortedPcs(notes), voicingChoice },
-    sounding: {
-      free: { notes: free.notes, midi: midiOf(free.notes) },
-      pro: { notes: pro.notes, midi: midiOf(pro.notes) },
-    },
+    sounding: { free: soundFree, pro: soundPro },
+    // Voicings that cannot be represented. The record stays accepted: its
+    // stored pitches are valid and kept (AP 128 D).
+    limitations: [soundFree.limitation, soundPro.limitation].filter(Boolean),
   }
   if (id.note) record.identity.note = id.note
   return record

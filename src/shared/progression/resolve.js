@@ -13,6 +13,9 @@
 // which stores it; undo restores the previous record without recomputing.
 //
 // Each function returns { ok: true, record, entry } or { ok: false, reason }.
+// A requested voicing whose sounding pitches fall outside the MIDI range is
+// refused with the reader's limitation as the reason: nothing is stored, and
+// no note is transposed, removed or substituted.
 // `entry` is the chord exactly as Chord Moves would store it.
 // Where an input is unknown (an observed-only chord has no known root), the
 // edit is unavailable and the reason says why. Nothing is guessed.
@@ -23,6 +26,7 @@ import { CHORD_CATALOGUE, CHORD_ROOTS, CHORD_TYPES, BASS_PITCH_CLASSES } from '.
 import { readEntry } from './reader.js'
 
 const fail = reason => ({ ok: false, reason })
+const limited = record => (record.limitations.length ? fail(record.limitations.join('; ')) : null)
 
 // A chord from the 25 types, as Chord Moves' builder adds it: base pitches
 // from CHORD_DATA, the slash bass by computeSlashNotes, the symbol by
@@ -47,7 +51,7 @@ export function resolveChord({ root, typeId, bass = null, voicingChoice = 0 } = 
   const entry = { chord: symbol, notes, guitarPositionIndex: 0, keysPositionIndex: voicingChoice }
   const record = readEntry(entry, 0)
   if (record.status !== 'ok') return fail(record.reasons.join('; '))
-  return { ok: true, record, entry }
+  return limited(record) ?? { ok: true, record, entry }
 }
 
 // A new voicing choice for any accepted chord. Chord Moves changes only the
@@ -58,7 +62,7 @@ export function resolveVoicingChoice(record, voicingChoice) {
   const entry = { chord: record.identity.symbol, notes: [...record.stored.notes], keysPositionIndex: voicingChoice }
   const next = readEntry(entry, record.index)
   if (next.status !== 'ok') return fail(next.reasons.join('; '))
-  return { ok: true, record: next, entry }
+  return limited(next) ?? { ok: true, record: next, entry }
 }
 
 // A new bass (or none) for a chord. Only builder chords can be re-based:

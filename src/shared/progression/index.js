@@ -8,5 +8,6 @@ export {
   readCurrentProgression,
   readSavedProgressions,
   readChordMovesStorage,
+  VOICING_NAMES,
 } from './reader.js'
 export { resolveChord, resolveVoicingChoice, resolveBass } from './resolve.js'

@@ -252,3 +252,119 @@ test('resolver: unknown inputs make the edit unavailable, with a reason (AP 130)
   assert.equal(resolveChord({ root: 'C', typeId: 'maj', bass: 'Db' }).ok, false, 'bass choices are Chord Moves\' 12')
   assert.equal(resolveChord({ root: 'C', typeId: 'maj', voicingChoice: 3 }).ok, false)
 })
+
+// ---------- sounding pitches checked against the MIDI range after the voicing ----------
+// Loose imports near MIDI 0 and 127. Stored pitches are valid, but Chord
+// Moves' own voicing functions (unchanged) can move a note outside the range.
+// The record is kept, the notes are exactly Chord Moves', and the voicing is
+// reported as a limitation: nothing transposed, removed or substituted.
+
+const asChordMoves = (e, pro) => computePlaybackProgression([e], pro)[0].notes
+
+test('Drop-2 near MIDI 0: the dropped note falls below 0; reported, not altered', () => {
+  const e = entry('C', ['C-1', 'E-1', 'G-1'], { keysPositionIndex: 1 })
+  const r = readEntry(e)
+  assert.equal(r.status, 'ok', 'the chord is kept')
+  assert.deepEqual(r.stored.midi, [0, 4, 7], 'stored pitches untouched')
+  assert.deepEqual(r.sounding.free.notes, e.notes)
+  assert.equal(r.sounding.free.representable, true, 'free plays Close: in range')
+  assert.deepEqual(r.sounding.pro.notes, asChordMoves(e, true), 'exactly what Chord Moves produces')
+  assert.deepEqual(r.sounding.pro.notes, ['E-2', 'C-1', 'G-1'])
+  assert.equal(r.sounding.pro.representable, false)
+  assert.equal(r.sounding.pro.voicing, 'Drop-2')
+  assert.deepEqual(r.sounding.pro.outOfRange, [{ index: 0, note: 'E-2' }])
+  assert.deepEqual(r.sounding.pro.midi, [null, 0, 7])
+  assert.equal(r.limitations.length, 1)
+  assert.match(r.limitations[0], /^Drop-2 \(Pro\) gives E-2, outside the MIDI range \(0 to 127\)/)
+})
+
+test('Drop-2 on a seventh chord at MIDI 0', () => {
+  const e = entry('C7', ['C-1', 'E-1', 'G-1', 'Bb-1'], { keysPositionIndex: 1 })
+  const r = readEntry(e)
+  assert.deepEqual(r.sounding.pro.notes, asChordMoves(e, true))
+  assert.deepEqual(r.sounding.pro.outOfRange, [{ index: 0, note: 'G-2' }])
+  assert.equal(r.sounding.free.representable, true)
+})
+
+test('Drop-2 on a slash chord near MIDI 127: the bass protection lifts a note above 127', () => {
+  const e = entry('C/E', ['E9', 'G9', 'C9'], { keysPositionIndex: 1 })
+  const r = readEntry(e)
+  assert.equal(r.status, 'ok')
+  assert.deepEqual(r.stored.midi, [124, 127, 120])
+  assert.deepEqual(r.sounding.pro.notes, asChordMoves(e, true))
+  assert.deepEqual(r.sounding.pro.outOfRange, [{ index: 2, note: 'C10' }])
+  assert.equal(r.sounding.free.representable, true)
+  assert.match(r.limitations[0], /^Drop-2 \(Pro\) gives C10/)
+})
+
+test('Drop-2 that stays in range at the top (MIDI 127 itself) has no limitation', () => {
+  const e = entry('G/B', ['B8', 'D9', 'G9'], { keysPositionIndex: 1 })
+  const r = readEntry(e)
+  assert.deepEqual(r.sounding.pro.midi, [119, 122, 127])
+  assert.equal(r.sounding.pro.representable, true)
+  assert.deepEqual(r.limitations, [])
+})
+
+test('Split near MIDI 127: upper notes lifted clear of the bass go above 127', () => {
+  const e = entry('G', ['G9', 'C9', 'D9'], { keysPositionIndex: 2 })
+  const r = readEntry(e)
+  assert.deepEqual(r.sounding.pro.notes, asChordMoves(e, true))
+  assert.deepEqual(r.sounding.pro.notes, ['G8', 'C10', 'D10'])
+  assert.deepEqual(r.sounding.pro.outOfRange, [{ index: 1, note: 'C10' }, { index: 2, note: 'D10' }])
+  assert.equal(r.sounding.pro.voicing, 'Split')
+  assert.match(r.limitations[0], /^Split \(Pro\) gives C10, D10/)
+})
+
+test('Split near MIDI 0 lifts into range: no limitation', () => {
+  const e = entry('C', ['C-1', 'E-1', 'G-1'], { keysPositionIndex: 2 })
+  const r = readEntry(e)
+  assert.deepEqual(r.sounding.pro.notes, asChordMoves(e, true))
+  assert.deepEqual(r.sounding.pro.midi, [48, 64, 67])
+  assert.deepEqual(r.limitations, [])
+})
+
+test('Close at the extremes is always representable (stored pitches are checked on reading)', () => {
+  for (const notes of [['C-1', 'E-1', 'G-1'], ['C9', 'E9', 'G9']]) {
+    const r = readEntry(entry('C', notes))
+    assert.equal(r.sounding.free.representable, true)
+    assert.equal(r.sounding.pro.representable, true)
+    assert.deepEqual(r.limitations, [])
+  }
+})
+
+test('a progression with a limited voicing stays complete: every chord is kept and valid', () => {
+  const list = [entry('C', ['C4', 'E4', 'G4']), entry('C', ['C-1', 'E-1', 'G-1'], { keysPositionIndex: 1 })]
+  const p = readCurrentProgression(JSON.stringify(list))
+  assert.equal(p.complete, true)
+  assert.equal(p.chords.length, 2)
+  assert.equal(p.chords[1].limitations.length, 1)
+  assert.deepEqual(p.chords[1].stored.notes, ['C-1', 'E-1', 'G-1'])
+})
+
+test('resolver: a voicing choice that cannot be represented is refused with the limitation; nothing changes', () => {
+  const r = readEntry(entry('C', ['C-1', 'E-1', 'G-1']))
+  const drop2 = resolveVoicingChoice(r, 1)
+  assert.equal(drop2.ok, false)
+  assert.match(drop2.reason, /^Drop-2 \(Pro\) gives E-2, outside the MIDI range/)
+  assert.deepEqual(r.stored.notes, ['C-1', 'E-1', 'G-1'], 'the record is unchanged')
+  const split = resolveVoicingChoice(r, 2)
+  assert.equal(split.ok, true, 'Split is representable here')
+  assert.deepEqual(split.record.sounding.pro.midi, [48, 64, 67])
+  const high = readEntry(entry('G', ['G9', 'C9', 'D9']))
+  assert.match(resolveVoicingChoice(high, 2).reason, /^Split \(Pro\) gives C10, D10/)
+  assert.equal(resolveVoicingChoice(high, 1).ok, true)
+})
+
+test('Chord Moves\' voicing functions are used as they are: the reader never alters their output', () => {
+  const cases = [
+    entry('C', ['C-1', 'E-1', 'G-1'], { keysPositionIndex: 1 }),
+    entry('C/E', ['E9', 'G9', 'C9'], { keysPositionIndex: 1 }),
+    entry('G', ['G9', 'C9', 'D9'], { keysPositionIndex: 2 }),
+  ]
+  for (const e of cases) {
+    const r = readEntry(e)
+    assert.deepEqual(r.sounding.free.notes, asChordMoves(e, false))
+    assert.deepEqual(r.sounding.pro.notes, asChordMoves(e, true))
+    assert.equal(r.sounding.pro.notes.length, e.notes.length, 'no note removed')
+  }
+})
