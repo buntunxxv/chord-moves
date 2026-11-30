@@ -78,6 +78,33 @@ async function touch(page, cdp, points) {
 }
 const drag = (x, y, dx, dy, steps = 6) => Array.from({ length: steps + 1 }, (_, i) => ({ x: x + (dx * i) / steps, y: y + (dy * i) / steps }))
 
+// MM-02: the ruler stays at the top of the grid at every vertical scroll
+// position, and still sets the cursor where it is tapped.
+async function rulerStaysInView(page, label) {
+  const r = await page.evaluate(async () => {
+    const s = document.querySelector('[data-testid="grid-scroll"]')
+    const ru = document.querySelector('[data-testid="ruler"]')
+    const frame = () => new Promise(res => requestAnimationFrame(() => res()))
+    const out = []
+    for (const y of [0, 150, 400, 900, s.scrollHeight]) {
+      s.scrollTop = y; await frame()
+      out.push({ y: Math.round(s.scrollTop), off: Math.round(ru.getBoundingClientRect().top - s.getBoundingClientRect().top) })
+    }
+    s.scrollTop = s.scrollHeight; s.scrollLeft = 0; await frame()
+    return { out, max: s.scrollHeight - s.clientHeight }
+  })
+  const bad = r.out.filter(o => Math.abs(o.off - 1) > 2) // 1 px: the scroll box's border
+  check(`${label}: the ruler stays at the top while scrolling through the pitches (MM-02)`, bad.length === 0 && r.out.at(-1).y >= r.max - 1, JSON.stringify(r.out))
+  // Tap the ruler on beat 2 at the bottom of the scroll range: the cursor moves there.
+  const ruler = await page.locator('[data-testid="ruler"]').boundingBox()
+  const geo = await geometry(page)
+  await page.mouse.click(geo.left + (12 * geo.col) / geo.step + 3, ruler.y + ruler.height / 2)
+  const tick = +(await page.getAttribute('[data-testid="cursor"]', 'data-tick'))
+  check(`${label}: the ruler still sets the cursor when scrolled to the lowest pitches`, tick === 12, `cursor at ${tick}`)
+  await page.evaluate(() => { const s = document.querySelector('[data-testid="grid-scroll"]'); s.scrollTop = 0 })
+  await page.click('[data-testid="ruler"]', { position: { x: 5, y: 10 } })
+}
+
 async function sizes(page, label, wantRow) {
   const small = await page.$$eval('button, select, input[type="number"], a[href]', els => els.filter(e => e.offsetParent !== null).map(e => { const r = e.getBoundingClientRect(); return { t: e.textContent.trim().slice(0, 20) || e.getAttribute('aria-label'), w: r.width, h: r.height } }).filter(r => r.w < 43.5 || r.h < 43.5))
   check(`${label}: every control is at least 44 × 44 px (D1-R30)`, small.length === 0, small.slice(0, 5).map(s => `${s.t} ${s.w.toFixed(0)}×${s.h.toFixed(0)}`).join(', '))
@@ -96,6 +123,7 @@ try {
     check('Phone: harness loads with its title', (await page.title()) === 'Melody Moves (in development) — Kynda Learning')
     await sizes(page, 'Phone', 40)
     check('Phone: one octave of keys on a phone (D1-R19)', (await page.$$('[data-testid="keyboard"] button')).length === 12)
+    await rulerStaysInView(page, 'Phone')
 
     // Tap an empty cell: place, select (D1-R17).
     let p = await cellPoint(page, 12, 64)
@@ -193,6 +221,7 @@ try {
     console.log('\niPad (landscape emulation, touch)')
     await sizes(page, 'iPad', 40)
     check('iPad: two octaves of keys (D1-R19)', (await page.$$('[data-testid="keyboard"] button')).length === 24)
+    await rulerStaysInView(page, 'iPad')
     check('iPad: action bar beside the grid', await page.isVisible('[data-testid="action-bar"]'))
     check('iPad: no page errors', errors.length === 0, errors.join(' | '))
     await context.close()
@@ -212,7 +241,7 @@ try {
     check('Mouse click places notes', ns.length === 2)
     p = await cellPoint(page, 12, 62)
     await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + p.g.col * 2, p.y, { steps: 5 }); await page.mouse.up()
-    check('Mouse drag moves the selected note', (await notes(page)).some(n => n.pitch === 62 && n.start === 24))
+    check('Mouse drag moves the selected note', (await notes(page)).some(n => n.pitch === 62 && n.start === 24), JSON.stringify({ notes: await notes(page), p: { x: Math.round(p.x), y: Math.round(p.y) }, hit: await page.evaluate(({ x, y }) => { const e = document.elementFromPoint(x, y); return e?.dataset?.testid ?? e?.tagName }, p) }))
 
     // Keyboard shortcuts (D1-R43).
     await page.keyboard.press('ArrowUp')
@@ -314,6 +343,31 @@ try {
     check('Deleting the current note while giving pitches skips to the next note; the mode continues', nextId !== null && +nextId !== cur && ns.some(n => n.id === +nextId) && ns.length === 3, `was ${cur}, now ${nextId}; ${JSON.stringify(ns)}`)
     await givingButton(page, 'Done').click()
     check('Done leaves the mode; editing was never locked', !(await page.isVisible('[data-testid="giving"]')))
+
+    // MM-01: a first-beat tap 25 ms before the pass starts is kept and lands on beat 1.
+    await button(page, 'Clear melody').click()
+    if (await page.isVisible('[data-testid="confirm"]')) await confirmButton(page, 'Clear').click()
+    await page.locator('[data-testid="tap-rhythm"]').click()
+    const early = await page.evaluate(async () => {
+      const h = window.__melodyMovesHarness
+      const sleep = ms => new Promise(r => setTimeout(r, ms))
+      while (!h.tapRun()) await sleep(2)
+      const { passStart, earlyWindow } = h.tapRun()
+      while (h.audibleNow() < passStart - 0.025) await sleep(1)
+      const pad = document.querySelector('[data-testid="tap-pad"]')
+      pad.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }))
+      const at = h.audibleNow() - passStart
+      const kept = h.tapRun()?.down !== null
+      await sleep(80)
+      pad.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+      return { at, earlyWindow, kept }
+    })
+    await page.waitForSelector('[data-testid="giving"]', { timeout: 4000 }).catch(() => {})
+    ns = await notes(page)
+    const stats = await page.textContent('[data-testid="tap-stats"]').catch(() => '')
+    check('MM-01: a first-beat tap just before the pass starts is kept and placed on beat 1', early.at < 0 && early.at > -early.earlyWindow && early.kept && ns.length === 1 && ns[0].start === 0, `tap at ${(early.at * 1000).toFixed(1)} ms, window ${(early.earlyWindow * 1000).toFixed(1)} ms; ${JSON.stringify(ns)}`)
+    check('MM-01: the timing report shows that tap as early (negative)', /mean -\d/.test(stats), stats)
+    if (await page.isVisible('[data-testid="giving"]')) await givingButton(page, 'Done').click()
     check('Desktop: no browser dialogue', dialogs.length === 0)
     check('Desktop: no page errors', errors.length === 0, errors.join(' | '))
     await context.close()
@@ -336,6 +390,37 @@ try {
     await page.waitForTimeout(300)
     const after = await page.evaluate(() => typeof window.__melodyMovesAudioState === 'function' ? window.__melodyMovesAudioState() : 'not created')
     check('The first tap on the grid unlocks audio inside that gesture', after === 'running', `before ${before}, after ${after}`)
+
+    // MM-03: recovery after an interruption (Chromium cannot lock a screen,
+    // so the page is hidden and the context suspended by hand).
+    const hide = state => page.evaluate(st => {
+      Object.defineProperty(document, 'visibilityState', { value: st, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, state)
+    await page.locator('[data-testid="play"]').click()
+    await page.waitForTimeout(400)
+    await hide('hidden')
+    await page.evaluate(() => window.__melodyMovesHarness.suspendAudio())
+    await page.waitForTimeout(1200)
+    const whileHidden = await page.evaluate(() => window.__melodyMovesAudioState())
+    check('MM-03: hiding the page stops playback', (await page.textContent('[data-testid="play"]')) === 'Play', `audio ${whileHidden}`)
+    await hide('visible')
+    await page.locator('[data-testid="play"]').click()
+    await page.waitForTimeout(600)
+    const st1 = await page.evaluate(() => window.__melodyMovesAudioState())
+    check('MM-03: after an interruption, one tap on Play restarts audio and playback', st1 === 'running' && await page.isVisible('[data-testid="playhead"]'), `audio ${st1}`)
+    await page.locator('[data-testid="play"]').click() // Stop
+    // Hidden and shown again while the context still claims to run: the next
+    // Play restarts it fully (suspend and resume inside the gesture).
+    await hide('hidden'); await hide('visible')
+    await page.locator('[data-testid="play"]').click()
+    await page.waitForTimeout(600)
+    const log = await page.evaluate(() => window.__melodyMovesHarness.audioLog())
+    const lastUnlock = log.filter(e => e.kind === 'unlock').at(-1)
+    const lastResult = log.filter(e => e.kind === 'unlocked').at(-1)
+    check('MM-03: a context flagged as interrupted is cycled inside the gesture and plays', lastUnlock?.cycle === true && lastResult?.result === 'running' && await page.isVisible('[data-testid="playhead"]'), JSON.stringify(lastUnlock))
+    check('MM-03: no "Audio did not start" report when audio started', !(await page.textContent('[data-testid="status-line"]')).includes('Audio did not start'))
+    await page.locator('[data-testid="play"]').click()
     check('Audio unlock: no page errors', errors.length === 0, errors.join(' | '))
     await strict.close()
   }

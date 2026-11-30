@@ -137,3 +137,19 @@ test('play() and preview() call unlock synchronously, inside the gesture, before
   player.play({}, {})
   assert.equal(calls, 2, 'play: unlock already called before returning')
 })
+
+// ---------- MM-03: audio that did not start ----------
+
+test('MM-03: if audio did not start, nothing is booked and the request reports false; the next one tries again', async () => {
+  const log = []
+  let state = 'suspended'
+  const engine = { playing: false, play() { log.push('engine.play') }, stop() {}, update() {}, setClick() {}, position: () => null, scheduledPosition: () => null }
+  const preview = { play: () => log.push('preview'), stopAll() {} }
+  const player = createPlayer({ engine, preview, unlock: async () => state, now: () => 0 })
+  assert.equal(await player.play({}, {}), false)
+  assert.equal(await player.preview(60), false)
+  assert.deepEqual(log, [])
+  state = 'running'
+  assert.equal(await player.play({}, {}), true)
+  assert.deepEqual(log, ['engine.play'])
+})

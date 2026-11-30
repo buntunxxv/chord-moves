@@ -181,3 +181,28 @@ test('R21: deleting the current note skips to the next note; the mode does not e
   const moved = [note(1, 60, 18, 6)]
   assert.deepEqual(givingAfterChange(moved, { id: 1, start: 0 }), { id: 1, start: 18 }, 'moved: follows the note')
 })
+
+// ---------- MM-01: early first-beat tap window ----------
+
+import { EARLY_TAP_MAX_SECONDS, earlyTapWindow } from './interaction.js'
+
+test('MM-01: the early window is at most 50 ms and never more than half a grid step', () => {
+  assert.equal(earlyTapWindow({ tempo: 90, feel: 'straight', gridStep: 6 }), EARLY_TAP_MAX_SECONDS)
+  const fast = earlyTapWindow({ tempo: 160, feel: 'straight', gridStep: 3 })
+  assert.ok(Math.abs(fast - tickToSeconds(1.5, 160, 'straight')) < 1e-12, 'half a semiquaver at 160 BPM')
+})
+
+test('MM-01: a tap at the very edge of the window lands on beat 1 for every tempo, feel and grid step', () => {
+  for (const tempo of [40, 90, 120, 160]) for (const feel of ['straight', 'swung-quavers', 'swung-semiquavers']) for (const gridStep of [3, 6, 12]) {
+    const w = earlyTapWindow({ tempo, feel, gridStep })
+    assert.ok(w > 0 && w <= EARLY_TAP_MAX_SECONDS)
+    const [t] = tapsToTicks([{ down: 10 - w, up: 10.2 }], { passStart: 10, tempo, feel })
+    assert.ok(t.start <= 0 && t.start >= -gridStep / 2 - 1e-9, `${tempo} ${feel} ${gridStep}: ${t.start}`)
+    assert.equal(Math.max(0, Math.ceil(t.start / gridStep - 0.5) * gridStep), 0, 'quantised to beat 1')
+  }
+})
+
+test('MM-01: an early first tap is reported as early in the timing statistics', () => {
+  const s = tapTimingStats([{ down: 9.97, up: 10.1 }], { passStart: 10, tempo: 90, feel: 'straight', gridStep: 6 })
+  assert.ok(Math.abs(s.meanMs + 30) < 1e-6)
+})

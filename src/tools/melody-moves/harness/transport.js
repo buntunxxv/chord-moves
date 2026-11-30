@@ -9,6 +9,12 @@
 //     second pass is ever booked or heard. Taps during the count-in, or
 //     after the pass ends, are ignored. A tap still held at the end ends
 //     there.
+//   - MM-01: a first-beat tap that lands just before the pass starts (people
+//     often tap slightly ahead of the beat) is kept. `earlyWindow` seconds
+//     before the pass start count as the pass (interaction.earlyTapWindow:
+//     at most 50 ms and never more than half a grid step, so such a tap
+//     always lands on beat 1). The tap keeps its true time, so the timing
+//     report shows it as early.
 export function createTransport({ player, onChange = () => {} }) {
   let epoch = 0
   let seq = 0
@@ -32,16 +38,16 @@ export function createTransport({ player, onChange = () => {} }) {
     return ok
   }
 
-  async function startTapPass(composition) {
+  async function startTapPass(composition, { earlyWindow = 0 } = {}) {
     const ok = await start(composition, { fromBar: 0, countIn: true, click: true, onePass: true })
     if (!ok) return false
     playing = true
-    tapRun = { passStart: player.timeOfTick(0), passEnd: player.passEndTime(), taps: [], down: null }
+    tapRun = { passStart: player.timeOfTick(0), passEnd: player.passEndTime(), earlyWindow: Math.max(0, earlyWindow), taps: [], down: null }
     emit()
     return true
   }
 
-  const inPass = t => tapRun && t >= tapRun.passStart && t < tapRun.passEnd
+  const inPass = t => tapRun && t >= tapRun.passStart - tapRun.earlyWindow && t < tapRun.passEnd
 
   function tapDown(t) {
     if (!inPass(t) || tapRun.down !== null) return false

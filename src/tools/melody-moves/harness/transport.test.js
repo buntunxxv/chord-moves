@@ -81,3 +81,40 @@ test('Stop during a tap pass ends it early and keeps the taps so far', async () 
   assert.deepEqual(run.taps, [{ down: 2.5, up: 2.6 }])
   assert.equal(t.tapRun, null)
 })
+
+// ---------- MM-01: early first-beat taps ----------
+
+test('MM-01: a first-beat tap just before the pass start is kept, with its true (early) time', async () => {
+  const f = fakePlayer()
+  const t = createTransport({ player: f.player })
+  const p = t.startTapPass({}, { earlyWindow: 0.05 })
+  await f.release(); await p
+  assert.equal(t.tapDown(1.97), true, '30 ms early: kept')
+  t.tapUp(2.1)
+  assert.deepEqual(t.tapRun.taps, [{ down: 1.97, up: 2.1 }])
+})
+
+test('MM-01: the count-in is still ignored outside the early window, and the window edge is exact', async () => {
+  const f = fakePlayer()
+  const t = createTransport({ player: f.player })
+  const p = t.startTapPass({}, { earlyWindow: 0.05 })
+  await f.release(); await p
+  assert.equal(t.tapDown(1.5), false, 'a count-in beat')
+  assert.equal(t.tapDown(1.949), false, 'just outside the window')
+  assert.equal(t.tapDown(1.95), true, 'at the window edge')
+})
+
+test('MM-01: without an early window the old boundary applies; still exactly one pass', async () => {
+  const f = fakePlayer()
+  const t = createTransport({ player: f.player })
+  const p = t.startTapPass({})
+  await f.release(); await p
+  assert.equal(t.tapDown(1.99), false)
+  assert.equal(t.tapDown(2.5), true)
+  t.tapUp(2.6)
+  assert.equal(t.tapDown(4.01), false, 'after the pass')
+  const run = t.poll(4)
+  assert.equal(run.taps.length, 1)
+  assert.equal(f.log.filter(e => e[0] === 'play').length, 1)
+  assert.equal(f.log.at(-1)[0], 'stop')
+})

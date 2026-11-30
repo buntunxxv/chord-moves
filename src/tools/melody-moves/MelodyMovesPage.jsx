@@ -16,7 +16,7 @@ import {
   MIN_TARGET_PX, ROW_PX_MOUSE, ROW_PX_TOUCH, columnWidth, createGesture, dragEndTick, dragMoveTarget,
   gridGeometry, handleRect, hitTest, shortcutFor, tapTimingStats, tapsToTicks, zoomChoices,
 } from './harness/interaction.js'
-import { givingAfterChange } from './harness/interaction.js'
+import { earlyTapWindow, givingAfterChange } from './harness/interaction.js'
 import { describeConfirmation, resolveConfirmation } from './harness/confirm.js'
 import { createTransport } from './harness/transport.js'
 import { createMelodyPlayer } from './playback/audio.js'
@@ -115,12 +115,22 @@ function Harness() {
   // (D1-R42). The transport adds the PR 3 cancellation rules to Play, Stop
   // and the tap pass, and stops everything when the harness is left.
   const [transportState, setTransportState] = useState({ playing: false, tapRun: null })
+  const [audioLog, setAudioLog] = useState([])
   const transportRef = useRef(null)
   const getPlayer = useCallback(() => {
     if (!playerRef.current) {
-      playerRef.current = createMelodyPlayer()
+      playerRef.current = createMelodyPlayer({ onAudioLog: () => { if (mountedRef.current) setAudioLog(playerRef.current?.audioLog() ?? []) } })
       transportRef.current = createTransport({ player: playerRef.current, onChange: st => { if (mountedRef.current) setTransportState(st) } })
-      if (typeof window !== 'undefined') window.__melodyMovesAudioState = () => playerRef.current.audioState()
+      if (typeof window !== 'undefined') {
+        window.__melodyMovesAudioState = () => playerRef.current.audioState()
+        // Developer hooks for the harness check (flag-gated page only).
+        window.__melodyMovesHarness = {
+          audibleNow: () => playerRef.current.audibleNow(),
+          tapRun: () => transportRef.current.tapRun,
+          suspendAudio: () => playerRef.current.suspendAudioForCheck(),
+          audioLog: () => playerRef.current.audioLog(),
+        }
+      }
     }
     return playerRef.current
   }, [])
@@ -129,12 +139,20 @@ function Harness() {
   useEffect(() => {
     mountedRef.current = true
     const leave = () => transportRef.current?.dispose()
-    const hidden = () => { if (document.visibilityState === 'hidden') { transportRef.current?.stop(); setPlayhead(null) } }
+    // Hidden (screen lock, app switch): stop, and have the next gesture
+    // restart the audio context fully (MM-03). Shown again: the same.
+    const hidden = () => {
+      playerRef.current?.audioInterrupted(`page ${document.visibilityState}`)
+      if (document.visibilityState === 'hidden') { transportRef.current?.stop(); setPlayhead(null) }
+    }
+    const shown = e => { if (e.persisted) playerRef.current?.audioInterrupted('pageshow') }
     window.addEventListener('pagehide', leave)
+    window.addEventListener('pageshow', shown)
     document.addEventListener('visibilitychange', hidden)
     return () => {
       mountedRef.current = false
       window.removeEventListener('pagehide', leave)
+      window.removeEventListener('pageshow', shown)
       document.removeEventListener('visibilitychange', hidden)
       leave() // leaving the harness: stop playback and previews, cancel pending requests
     }
@@ -181,8 +199,13 @@ function Harness() {
     setPlayhead(null)
     if (run) finishTapRun(run) // Stop ends a tap pass early and keeps the taps (D1-R20)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // If audio did not start (MM-03), say so; the next tap tries again.
+  const reportIfSilent = ok => {
+    const state = playerRef.current?.audioState()
+    if (!ok && state !== 'running' && mountedRef.current) setReports([{ kind: 'boundary', message: 'Audio did not start. Tap Play again.', noteId: null }])
+  }
   const play = useCallback(() => {
-    getTransport().play(editorRef.current.composition, { fromBar: core.cursorBar(editorRef.current), countIn, click })
+    getTransport().play(editorRef.current.composition, { fromBar: core.cursorBar(editorRef.current), countIn, click }).then(reportIfSilent)
   }, [countIn, click]) // eslint-disable-line react-hooks/exhaustive-deps
   const togglePlay = () => (playing ? stop() : play())
 
@@ -279,7 +302,9 @@ function Harness() {
   // ---------- rhythm first: tap pass (D1-R20, R22) ----------
   function startTapRhythm() {
     setTapStats(null)
-    getTransport().startTapPass(editorRef.current.composition)
+    const ed = editorRef.current
+    const earlyWindow = earlyTapWindow({ tempo: ed.composition.tempo, feel: ed.composition.feel, gridStep: ed.gridStep })
+    getTransport().startTapPass(ed.composition, { earlyWindow }).then(reportIfSilent)
   }
   const tapDown = () => { const p = playerRef.current; if (p) transportRef.current.tapDown(p.audibleNow()) }
   const tapUp = () => { const p = playerRef.current; if (p) transportRef.current.tapUp(p.audibleNow()) }
@@ -503,7 +528,7 @@ function Harness() {
           </div>
           {/* Ruler + grid (D1-R17, R18, R23, R31, R32, R35) */}
           <div ref={gridScrollRef} data-testid="grid-scroll" onWheel={() => setFollow(false)}
-            style={{ overflow: 'auto', maxHeight: touch ? '46vh' : '52vh', border: '1px solid currentColor', position: 'relative', display: 'flex' }}>
+            style={{ overflow: 'auto', maxHeight: touch ? '46vh' : '52vh', border: '1px solid currentColor', position: 'relative', display: 'flex', alignItems: 'flex-start' }}>
             <div style={{ position: 'sticky', left: 0, zIndex: 2, background: 'var(--bg)', flex: '0 0 auto' }}>
               <div style={{ height: MIN_TARGET_PX }} />
               {Array.from({ length: rows }, (_, i) => {
@@ -589,6 +614,13 @@ function Harness() {
         <a href="?timing-check" style={{ ...btn, display: 'inline-flex', alignItems: 'center' }}>Timing check</a>
       </div>
       {tapStats && <p data-testid="tap-stats" style={{ fontSize: 13 }}>Tap timing: {tapStats.count} taps, mean {tapStats.meanMs.toFixed(1)} ms, median {tapStats.medianMs.toFixed(1)} ms, spread (sd) {tapStats.sdMs.toFixed(1)} ms, range {tapStats.minMs.toFixed(1)} to {tapStats.maxMs.toFixed(1)} ms (positive = after the grid).</p>}
+      {/* Audio diagnostics (MM-03): what the audio context did, for device retests. */}
+      <details data-testid="audio-diagnostics" style={{ margin: '6px 0', fontSize: 12 }}>
+        <summary style={{ minHeight: MIN_TARGET_PX, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>Audio diagnostics</summary>
+        <p style={{ margin: '4px 0' }}>Audio: <span data-testid="audio-state">{audioLog.at(-1)?.state ?? 'not started'}</span>. Copy this after a lock-and-unlock check.</p>
+        <button type="button" style={btn} onClick={() => { const text = JSON.stringify({ userAgent: navigator.userAgent, log: playerRef.current?.audioLog() ?? [] }, null, 1); navigator.clipboard?.writeText(text).catch(() => {}) }}>Copy audio log</button>
+        <pre data-testid="audio-log" style={{ whiteSpace: 'pre-wrap', maxHeight: 200, overflow: 'auto' }}>{audioLog.map(e => `${e.at.toFixed(2)} ${e.kind} ${e.state} clock ${e.clock}${e.reason ? ` (${e.reason})` : ''}${e.before ? ` before ${e.before}` : ''}${e.cycle ? ' cycle' : ''}${e.stalled ? ' stalled' : ''}${e.result ? ` → ${e.result}` : ''}`).join('\n')}</pre>
+      </details>
     </div>
   )
 

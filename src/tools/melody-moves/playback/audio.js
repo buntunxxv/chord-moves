@@ -4,8 +4,8 @@
 // click voice (src/shared/audio/clickVoices.js). Both are booked on Tone's
 // context by the shared lookahead scheduler, through playback/engine.js.
 // Audio is unlocked, and recovered after Safari interrupts it, by
-// startAudioContext (which uses wakeAudio.js) inside the first gesture that
-// should make sound (D1-R42).
+// gestureAudio.js, synchronously inside the gesture that should make sound
+// (D1-R42, MM-03).
 //
 // Each playback session gets its own synth and click bus. Stop releases
 // every note and mutes both at once, which also silences anything already
@@ -20,10 +20,11 @@
 // Nothing here changes how other tools sound: it only creates its own
 // PolySynth (each caller gets one) and its own gain node.
 import * as Tone from 'tone'
-import { createKeysSynth, startAudioContext } from '../../../audio/synth.js'
+import { createKeysSynth } from '../../../audio/synth.js'
 import { scheduleClick } from '../../../shared/audio/clickVoices.js'
 import { createPlaybackEngine } from './engine.js'
 import { createPlayer } from './player.js'
+import { createGestureAudio } from './gestureAudio.js'
 
 // The shared Keys chain (src/audio/synth.js) reaches the speaker later than
 // it is booked: its compressor and limiter are dynamics compressors with a
@@ -114,17 +115,40 @@ function outputLatency(raw) {
 }
 
 // The live player for the harness (PR 4).
-export function createMelodyPlayer() {
+export function createMelodyPlayer({ onAudioLog } = {}) {
   const clock = () => Tone.getContext().currentTime
   const engine = createPlaybackEngine({
     clock,
     createOutput: () => createSessionOutput(),
     outputLatency: () => outputLatency(Tone.getContext().rawContext),
   })
-  // Call inside the gesture (tap, key, Play) that should make sound (D1-R42).
-  const player = createPlayer({ engine, preview: createPreviewVoice(), unlock: () => startAudioContext(), now: clock })
+  // Started and restarted inside the gesture (tap, key, Play) that should
+  // make sound (D1-R42; MM-03: see gestureAudio.js). Public interface only:
+  // Tone's rawContext forwards resume() and suspend() synchronously.
+  const gesture = createGestureAudio({
+    context: () => Tone.getContext().rawContext,
+    prepare: () => {
+      // As src/audio/synth.js: follow the device volume, not the ringer
+      // switch (iOS 16.4+; no-op elsewhere).
+      if (typeof navigator !== 'undefined' && navigator.audioSession) navigator.audioSession.type = 'playback'
+    },
+    onLog: onAudioLog,
+  })
+  const raw = Tone.getContext().rawContext
+  raw.addEventListener?.('statechange', () => {
+    gesture.note('statechange')
+    // "interrupted" is Safari's (screen lock, a call, another app's audio).
+    if (raw.state === 'interrupted') gesture.markInterrupted('context interrupted')
+  })
+  const player = createPlayer({ engine, preview: createPreviewVoice(), unlock: () => gesture.unlock(), now: clock })
   return {
     ...player,
+    // The page calls this when it is hidden or shown again (screen lock,
+    // app switch): the next gesture restarts the context fully.
+    audioInterrupted: reason => gesture.markInterrupted(reason),
+    audioLog: () => gesture.log(),
+    // Harness check only: simulates an interruption (Chromium cannot lock).
+    suspendAudioForCheck: () => Tone.getContext().rawContext.suspend(),
     get playing() { return engine.playing },
     // The audio-clock time now reaching the speaker: what a tap is heard
     // against (rhythm-first entry, D1-R20, R22).

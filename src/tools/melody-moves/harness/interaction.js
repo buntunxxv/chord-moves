@@ -11,7 +11,7 @@
 //   tapsToTicks, tapTimingStats              D1-R20, R22
 //   shortcutFor, SHORTCUT_CLASHES            D1-R43
 import { TICKS_PER_BAR } from '../core/constants.js'
-import { secondsToTick } from '../core/timeline.js'
+import { secondsToTick, tickToSeconds } from '../core/timeline.js'
 
 export const MIN_TARGET_PX = 44 // D1-R30
 export const MIN_COLUMN_PX = 32 // D1-R31, at the active grid step
@@ -139,6 +139,18 @@ export function tapsToTicks(taps, { passStart, tempo, feel }) {
     const end = secondsToTick(Math.max(t.up, t.down) - passStart, tempo, feel)
     return { start, length: end - start }
   })
+}
+
+// MM-01: how long before the pass starts a first-beat tap still counts.
+// People tap slightly ahead of a beat; the device tests showed later beats
+// tapped up to about 33 ms early, while beat 1 had no tolerance at all.
+// At most 50 ms, and never more than half a grid step (measured through the
+// feel at the start of a beat), so an accepted early tap always rounds to
+// beat 1 and never to a step of its own; the core places it on tick 0.
+export const EARLY_TAP_MAX_SECONDS = 0.05
+export function earlyTapWindow({ tempo, feel, gridStep }) {
+  const halfStep = tickToSeconds(TICKS_PER_BAR, tempo, feel) - tickToSeconds(TICKS_PER_BAR - gridStep / 2, tempo, feel)
+  return Math.min(EARLY_TAP_MAX_SECONDS, halfStep)
 }
 
 // Tap-to-grid timing (D1-R22): how far each tap lands from the nearest grid
