@@ -125,3 +125,31 @@ test('Stop between two pending requests: only the request made after it survives
   assert.deepEqual([await first, await second, await third], [false, false, true])
   assert.deepEqual(r.sounded(), [['play', '3']])
 })
+
+// ---------- unlock inside the gesture (PR 4 correction) ----------
+
+test('play() and preview() call unlock synchronously, inside the gesture, before any await', () => {
+  let calls = 0
+  const engine = { playing: false, play() {}, stop() {}, update() {}, setClick() {}, position: () => null, scheduledPosition: () => null }
+  const player = createPlayer({ engine, preview: { play() {}, stopAll() {} }, unlock: () => { calls++; return new Promise(() => {}) }, now: () => 0 })
+  player.preview(60)
+  assert.equal(calls, 1, 'preview: unlock already called before returning')
+  player.play({}, {})
+  assert.equal(calls, 2, 'play: unlock already called before returning')
+})
+
+// ---------- MM-03: audio that did not start ----------
+
+test('MM-03: if audio did not start, nothing is booked and the request reports false; the next one tries again', async () => {
+  const log = []
+  let state = 'suspended'
+  const engine = { playing: false, play() { log.push('engine.play') }, stop() {}, update() {}, setClick() {}, position: () => null, scheduledPosition: () => null }
+  const preview = { play: () => log.push('preview'), stopAll() {} }
+  const player = createPlayer({ engine, preview, unlock: async () => state, now: () => 0 })
+  assert.equal(await player.play({}, {}), false)
+  assert.equal(await player.preview(60), false)
+  assert.deepEqual(log, [])
+  state = 'running'
+  assert.equal(await player.play({}, {}), true)
+  assert.deepEqual(log, ['engine.play'])
+})

@@ -528,3 +528,44 @@ test('tempo changes during long playback do not accumulate segments', () => {
   r.runTo(r.now + 5)
   assert.ok(r.engine.planner.bookkeeping.segments <= 3, JSON.stringify(r.engine.planner.bookkeeping))
 })
+
+test('timeOfTick gives the booked time of an absolute tick (for rhythm-first taps)', () => {
+  const r = rig()
+  r.engine.play(melody([], { loopBars: 1, tempo: 60 }), { countIn: true, click: false })
+  close(r.engine.timeOfTick(-48), T0, 'count-in starts at the first booked time')
+  close(r.engine.timeOfTick(0), T0 + 4, 'tick 0 after the count-in bar')
+  close(r.engine.timeOfTick(48), T0 + 8)
+  r.engine.stop()
+  assert.equal(r.engine.timeOfTick(0), null)
+})
+
+// ---------- one-pass playback (rhythm-first entry, PR 4 correction) ----------
+
+test('one pass: count-in and exactly one pass; nothing of a second pass is booked', () => {
+  const r = rig()
+  const c = melody([[60, 0, 12], [62, 36, 12]], { loopBars: 1, tempo: 120 }) // second note ends exactly at the loop end
+  let ended = null
+  r.engine.play(c, { countIn: true, click: true, onePass: true, onEnd: e => { ended = e } })
+  r.runTo(T0 + 2 + 2 + 3)
+  const passEnd = T0 + 2 + 2
+  close(r.engine.passEndTime(), passEnd)
+  assert.ok(ended, 'onEnd called')
+  close(ended.endTime, passEnd)
+  const after = r.log.filter(e => e.time >= passEnd - 1e-9 && e.type !== 'off')
+  assert.deepEqual(after, [], 'no click or note at or after the pass end')
+  const offAtEnd = r.of(1, 'off').find(e => e.pitch === 62)
+  close(offAtEnd.time, passEnd, 'a note held to the end still releases there')
+  assert.equal(r.of(1, 'click').length, 8, 'four count-in clicks and four in the pass')
+  assert.equal(r.of(1, 'on').length, 2)
+})
+
+test('one pass from a later bar ends at the loop end; edits during the pass still follow R40', () => {
+  const r = rig()
+  let c = melody([[60, 48, 6]], { loopBars: 2, tempo: 120 })
+  r.engine.play(c, { fromBar: 1, click: false, onePass: true })
+  close(r.engine.passEndTime(), T0 + 2)
+  c = placeNote(c, { tick: 72, pitch: 64, length: 6 }).composition
+  r.engine.update(c)
+  r.runTo(T0 + 5)
+  assert.deepEqual(r.of(1, 'on').map(e => e.pitch), [60, 64])
+})

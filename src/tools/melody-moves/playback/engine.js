@@ -55,10 +55,12 @@ export function createPlaybackEngine({
     else if (e.kind === 'click') output.click(e.time, e.level)
   }
 
-  function play(composition, { fromBar = 0, countIn = false, click = true } = {}) {
+  // onePass: count-in (if on) and one pass, then playback ends by itself and
+  // onEnd is called once everything booked has been heard.
+  function play(composition, { fromBar = 0, countIn = false, click = true, onePass = false, onEnd } = {}) {
     stop()
     output = createOutput()
-    const p = createPlaybackPlanner({ composition, fromBar, countIn, click, startTime: clock() + START_DELAY_SECONDS })
+    const p = createPlaybackPlanner({ composition, fromBar, countIn, click, onePass, startTime: clock() + START_DELAY_SECONDS })
     planner = p
     scheduler = createLookaheadScheduler({
       clock,
@@ -68,6 +70,9 @@ export function createPlaybackEngine({
       aheadSeconds,
       ...(setIntervalFn ? { setIntervalFn } : {}),
       ...(clearIntervalFn ? { clearIntervalFn } : {}),
+      // One-pass playback: everything is booked. onEnd gets the audio-clock
+      // time the pass ends at; the caller decides when that has been heard.
+      onDone: () => { if (onePass) onEnd?.({ endTime: p.timeOf(p.firstPassEndAbs()) }) },
     })
     scheduler.start()
   }
@@ -135,6 +140,17 @@ export function createPlaybackEngine({
     return planner ? planner.positionAt(clock() - Math.max(0, outputLatency() || 0)) : null
   }
 
+  // When absolute tick `abs` of the current playback is (or was) booked to
+  // sound, on the audio clock. Tick 0 is the first bar played.
+  // One-pass playback: when the pass ends, on the audio clock.
+  function passEndTime() {
+    return planner ? planner.timeOf(planner.firstPassEndAbs()) : null
+  }
+
+  function timeOfTick(abs) {
+    return planner ? planner.timeOf(abs) : null
+  }
+
   function scheduledPosition() {
     if (!planner) return null
     const c = planner.cursor
@@ -148,6 +164,8 @@ export function createPlaybackEngine({
     stop,
     position,
     scheduledPosition,
+    timeOfTick,
+    passEndTime,
     get lateSkipped() { return lateSkipped },
     get playing() { return planner !== null },
     get planner() { return planner },

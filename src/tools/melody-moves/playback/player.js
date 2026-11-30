@@ -16,7 +16,13 @@
 //            older pending Play never overrides a newer one.
 // Previews do not cancel each other (several can sound). Requests made
 // after a Stop work normally. play() and preview() resolve to true if they
-// produced sound, false if they were superseded.
+// produced sound, false if they were superseded or audio did not start.
+//
+// unlock() may resolve to the context's state (playback/gestureAudio.js). A
+// state other than "running" means audio did not start: nothing is booked on
+// a stopped clock, and the next gesture tries again (MM-03).
+const notStarted = r => typeof r === 'string' && r !== 'running'
+
 export function createPlayer({ engine, preview, unlock, now }) {
   let epoch = 0
   let playSeq = 0
@@ -24,16 +30,16 @@ export function createPlayer({ engine, preview, unlock, now }) {
   async function play(composition, options) {
     const mine = ++playSeq
     const at = epoch
-    await unlock()
-    if (at !== epoch || mine !== playSeq) return false
+    const r = await unlock()
+    if (at !== epoch || mine !== playSeq || notStarted(r)) return false
     engine.play(composition, options)
     return true
   }
 
   async function previewNote(pitch) {
     const at = epoch
-    await unlock()
-    if (at !== epoch) return false
+    const r = await unlock()
+    if (at !== epoch || notStarted(r)) return false
     preview.play(pitch, now())
     return true
   }
