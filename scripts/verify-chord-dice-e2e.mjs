@@ -200,6 +200,7 @@ try {
   await page.getByRole('button', { name: 'Reveal' }).click()
   const result3 = await page.locator('.cd-result').innerText()
   check('Reveal shows the answer, marked as revealed', result3.includes(shown.name) && result3.includes(spelledNotes(shown)) && result3.includes('Revealed'), result3)
+  check('a revealed chord gets no success mark', await page.locator('.cd-result .k-success').count() === 0)
   await keepWith(page, 'Needed to see it; B to D is the minor third')
   await page.reload({ waitUntil: 'networkidle' })
   await page.getByRole('tab', { name: 'Keep' }).click()
@@ -474,6 +475,7 @@ try {
   await ph.getByLabel('Quality', { exact: true }).selectOption('major')
   await ph.getByRole('button', { name: 'Submit' }).click()
   check('Name it: the right name opens Result', (await ph.locator('.cd-result').innerText()).includes('Named from its notes'))
+  check('a finished round shows the shared success mark', (await ph.locator('.cd-result .k-success').textContent()).includes('That’s it') && (await ph.locator('.cd-result .k-success').textContent()).includes('You named A from its notes.'))
   // Same notes, another name: Caug named Eaug counts.
   await ph.getByRole('radio', { name: 'Level 3' }).click()
   await forceRoll(ph, [0, 1 / 48 + 0.0001]) // Caug
@@ -481,7 +483,7 @@ try {
   await ph.getByLabel('Quality', { exact: true }).selectOption('aug')
   await ph.getByRole('button', { name: 'Submit' }).click()
   const same = await ph.locator('.cd-result').innerText()
-  check('Name it: Eaug for Caug counts, and says so', same.includes('Caug') && same.includes('You named it Eaug: the same notes'), same)
+  check('Name it: Eaug for Caug counts, and says so', same.includes('Caug') && same.includes('Eaug names the same notes as Caug.'), same)
   check('no page errors in Hear it and Name it', ph.errors.length === 0, ph.errors.join(' | '))
   await hn.ctx.close()
 

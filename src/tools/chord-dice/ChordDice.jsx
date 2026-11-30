@@ -6,9 +6,10 @@ import { PRO_NAME } from '../../app/brand'
 import { logEvent } from '../../analytics/events'
 import { safeStorage } from '../../utils/safeStorage'
 import { BASSES, COLOURS, DIE_NAMES, LEVEL_CHOICES, facesFor, LEVEL_KEYS, changeOneDie, diceFor, displayNote, feedbackStyle, isProChord, needsPro, resolveChord, rollChord } from './faces'
-import { compare, finishReflection, hearFeedback, keyLabel, keySpoken, nameFeedback, nextPrompt, placementFeedback, spelledNotes, submitFeedback } from './answer'
+import { compare, finishReflection, hearFeedback, successLine, keyLabel, keySpoken, nameFeedback, nextPrompt, placementFeedback, spelledNotes, submitFeedback } from './answer'
 import { createChordAudio, selectionVoicing, targetVoicing } from './audio'
 import { KEYS, REASON_MAX, STARTS, makeKept, readKept, readString, write, writeKept } from './storage'
+import { SuccessMark } from '../../shared/feedback/SuccessMark'
 import './ChordDice.css'
 
 // One octave of keys, C to B. Only the note name counts, so one octave is
@@ -552,13 +553,13 @@ export default function ChordDice() {
           {stage === 'result' && finished && (
             <div className="cd-stage__panel cd-result" role="tabpanel" id="cd-panel-result" aria-labelledby="cd-tab-result">
               <div className="cd-result__answer">
+                {status === 'done' && <SuccessMark className="cd-success" detail={successLine(chord, { start: round.start, namedAs: answered?.equivalent ? answered.chosen : null })} />}
                 <p className="cd-result__name">{chord.name}</p>
                 <p className="cd-result__notes">{spelledNotes(chord)}</p>
               </div>
               <p className="cd-result__meta">
                 <span>{startedFrom}</span>
                 {LISTENING.has(round.start) && <span>{times(replays)}</span>}
-                {answered?.equivalent && <span>You named it {answered.chosen.name}: the same notes</span>}
                 {status === 'revealed' && <span className="cd-flag">Revealed</span>}
                 {chord.bass.degree !== 'root' && <span>{displayNote(chord.bass.note)} in the bass</span>}
                 {round.changedFrom && <span>Changed {DIE_NAMES[round.changedFrom.die]} from {round.changedFrom.chord.name}</span>}
