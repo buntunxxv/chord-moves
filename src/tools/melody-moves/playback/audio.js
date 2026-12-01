@@ -52,6 +52,18 @@ export const PREVIEW_SECONDS = 0.45
 export const CHORD_PREVIEW_SECONDS = 0.9
 const MUTE_SECONDS = 0.03
 const DISPOSE_AFTER_MS = 400
+// Chords off: a short fade, so a sounding chord does not click, and short
+// enough that a chord attack booked just after it stays inaudible.
+export const CHORD_MUTE_SECONDS = 0.008
+
+function muteAndRetire(s, time, seconds) {
+  s.volume.cancelScheduledValues(time)
+  s.volume.setValueAtTime(s.volume.value, time)
+  s.volume.linearRampToValueAtTime(-100, time + seconds)
+  s.releaseAll(time + seconds)
+  // Kept muted until every booked attack on it has passed, then disposed.
+  setTimeout(() => s.dispose(), DISPOSE_AFTER_MS + 600)
+}
 
 const hz = midi => Tone.Frequency(midi, 'midi').toFrequency()
 
@@ -81,6 +93,15 @@ export function createSessionOutput(context = Tone.getContext(), { latencySecond
       chordSynth.triggerAttack(pitches.map(hz), early(time), CHORD_VELOCITY)
     },
     chordRelease(pitches, time) { if (!stopped && chordSynth) chordSynth.triggerRelease(pitches.map(hz), early(time)) },
+    // Chords switched off: mute this chord voice at once and retire it, so
+    // no attack already booked on it can sound; the next chord gets a fresh
+    // voice. Sound already sent into the shared reverb decays naturally.
+    chordsSilence(time) {
+      if (stopped || !chordSynth) return
+      const s = chordSynth
+      chordSynth = null
+      muteAndRetire(s, time, CHORD_MUTE_SECONDS)
+    },
     stopAll(time) {
       if (stopped) return
       stopped = true

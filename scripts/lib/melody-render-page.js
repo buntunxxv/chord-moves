@@ -10,7 +10,7 @@ import { createPreviewVoice, createSessionOutput } from '/src/tools/melody-moves
 import { createPlayer } from '/src/tools/melody-moves/playback/player.js'
 
 // opts: { composition, duration, sampleRate, play: { fromBar, countIn, click },
-//         updates: [{ at, composition }], previews: [{ at, pitch }], stopAt }
+//         updates: [{ at, composition }], previews: [{ at, pitch }], chordToggles: [{ at, on }], stopAt }
 // Playback and previews go through the real player (playback/player.js),
 // so Stop takes the same path as in the app.
 export async function render(opts) {
@@ -29,6 +29,7 @@ export async function render(opts) {
           click: (t, l) => { booked.push({ type: 'click', level: l, time: t }); out.click(t, l) },
           chordAttack: (ps, t) => { booked.push({ type: 'chordOn', pitches: [...ps], time: t }); out.chordAttack(ps, t) },
           chordRelease: (ps, t) => { booked.push({ type: 'chordOff', pitches: [...ps], time: t }); out.chordRelease(ps, t) },
+          chordsSilence: t => { booked.push({ type: 'chordsSilence', time: t }); out.chordsSilence(t) },
           stopAll: t => { booked.push({ type: 'stop', time: t }); out.stopAll(t) },
         }
       },
@@ -44,11 +45,13 @@ export async function render(opts) {
     if (opts.play !== null) await player.play(opts.composition, opts.play ?? {})
     const updates = [...(opts.updates ?? [])]
     const previews = [...(opts.previews ?? [])]
+    const toggles = [...(opts.chordToggles ?? [])] // [{ at, on }]: chords off and on (M2 PR 4)
     let stopped = false
     while (now < opts.duration - 0.2) {
       now += 0.025
       while (updates.length && updates[0].at <= now) player.update(updates.shift().composition)
       while (previews.length && previews[0].at <= now) await player.preview(previews.shift().pitch)
+      while (toggles.length && toggles[0].at <= now) player.setChords(toggles.shift().on)
       if (opts.stopAt !== undefined && now >= opts.stopAt && !stopped) { stopped = true; player.stop() }
       tick?.()
     }

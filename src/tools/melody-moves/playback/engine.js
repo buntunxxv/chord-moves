@@ -27,15 +27,13 @@
 // moved or changed (different sounding pitches) stops at once; shortened, it
 // stops at its new end; lengthened before its release is booked, it sounds
 // to its new end. The output's chordAttack and chordRelease take the
-// chord's pitches together.
+// chord's pitches together; chordsSilence(time) mutes and retires the chord
+// voice at once (switching chords off).
 import { createLookaheadScheduler, LOOKAHEAD_MS, SCHEDULE_AHEAD_SECONDS } from '../../../shared/audio/lookaheadScheduler.js'
 import { findNote } from '../core/composition.js'
 import { chordPitches, createPlaybackPlanner } from './planner.js'
 
 export const START_DELAY_SECONDS = 0.06
-// A chord booked but not yet sounding when chords are switched off is
-// released this long after its attack.
-export const CHORD_OFF_AFTER_ATTACK_SECONDS = 0.005
 
 export function createPlaybackEngine({
   clock,
@@ -179,20 +177,25 @@ export function createPlaybackEngine({
     scheduler.pump()
   }
 
-  // Chords off: nothing more is booked, and every chord sounding or booked
-  // is released now (a booked one just after its attack), so the loop is
-  // heard without chords at once. Chords on: from the next unbooked chord.
+  // Chords off (review correction, 1 Dec 2026): nothing more is booked, and
+  // every chord already booked, sounding or not yet sounding, is silenced
+  // at once through the output's chordsSilence: the chord voice is muted
+  // and retired, so an attack already handed to the audio clock can never
+  // sound after harmony is switched off. Only reverb already sent decays.
+  // The voices are marked released, so switching chords on again never
+  // revives them: harmony returns from the next chord not yet booked, on a
+  // fresh chord voice. Melody, click and previews are untouched.
   function setChords(on) {
     if (!planner) return
+    if (planner.chordsOn === Boolean(on)) return
     planner.setChords(on)
     if (!on) {
       const now = clock()
       for (const v of planner.chordVoices) {
         if (v.offCommitted && v.offTime <= now) continue
-        const t = Math.max(now, v.onTime + CHORD_OFF_AFTER_ATTACK_SECONDS)
-        output.chordRelease(v.pitches, t)
-        planner.releaseVoice(v.key, t)
+        planner.releaseVoice(v.key, now)
       }
+      output.chordsSilence(now)
     }
     scheduler.discardPending()
     scheduler.pump()

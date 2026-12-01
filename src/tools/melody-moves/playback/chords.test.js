@@ -41,6 +41,7 @@ function rig() {
         click: (time, level) => log.push({ s, type: 'click', level, time, at: now }),
         chordAttack: (pitches, time) => log.push({ s, type: 'chordOn', pitches: [...pitches], time, at: now }),
         chordRelease: (pitches, time) => log.push({ s, type: 'chordOff', pitches: [...pitches], time, at: now }),
+        chordsSilence: time => log.push({ s, type: 'chordsSilence', time, at: now }),
         stopAll: time => log.push({ s, type: 'stopAll', time, at: now }),
       }
     },
@@ -130,15 +131,16 @@ test('a voicing MIDI cannot represent is not played, and is named', () => {
   assert.equal(chordPitches(REC['C low Drop-2 (unrepresentable)'], true), null)
 })
 
-test('chords off: the loop is heard without chords at once; on again from the next chord', () => {
+test('chords off: the chord voice is silenced at once; the melody plays on; on again from the next chord', () => {
   const r = rig()
   const c = song({ chords: [['C', 0, 48]], notes: [[72, 0, 12]], loopBars: 1, tempo: 120 })
   r.engine.play(c, { click: false })
   r.runTo(T0 + 0.5)
   r.engine.setChords(false)
-  const offs = r.of('chordOff')
-  assert.equal(offs.length, 1)
-  close(offs[0].time, r.now, 'released at once')
+  const silence = r.of('chordsSilence')
+  assert.equal(silence.length, 1)
+  close(silence[0].time, r.now, 'silenced at once')
+  assert.equal(r.of('chordOff').length, 0, 'no release booked later for the silenced chord')
   r.runTo(T0 + 3 * 2 - 0.2)
   assert.equal(r.of('chordOn').length, 1, 'no chord booked while off')
   assert.equal(r.of('on').length, 3, 'the melody plays on')
@@ -146,8 +148,60 @@ test('chords off: the loop is heard without chords at once; on again from the ne
   r.runTo(T0 + 4 * 2 - 0.2)
   assert.equal(r.of('chordOn').length, 2)
   close(r.of('chordOn')[1].time, T0 + 3 * 2, 'next chord on the grid')
-  // Off with nothing playing does nothing.
-  rig().engine.setChords(false)
+  assert.equal(r.of('chordOff').length, 0, 'the silenced chord is never released again or revived')
+  rig().engine.setChords(false) // nothing playing: nothing happens
+})
+
+test('chords off while a chord is booked but not yet sounding: it is silenced before its attack and never revived', () => {
+  const r = rig()
+  // One chord on beat 2 (0.5 s at 120 BPM). Stop just inside the scheduling
+  // window, after it is booked and before it sounds.
+  const c = song({ chords: [['G7', 12, 24]], notes: [[60, 0, 6], [64, 24, 6]], loopBars: 1, tempo: 120 })
+  r.engine.play(c, { click: true })
+  const attackAt = T0 + 12 * spt(120)
+  r.runTo(attackAt - SCHEDULE_AHEAD_SECONDS / 2)
+  const booked = r.of('chordOn')
+  assert.equal(booked.length, 1, 'the chord is booked')
+  assert.ok(booked[0].time > r.now, 'and not yet sounding')
+  r.engine.setChords(false)
+  const silenced = r.of('chordsSilence')
+  assert.equal(silenced.length, 1)
+  assert.ok(silenced[0].time < booked[0].time, 'silenced before the booked attack')
+  // Back on at once: the cancelled chord is not revived; the next pass plays it.
+  r.engine.setChords(true)
+  r.runTo(T0 + 2 - 0.2)
+  assert.equal(r.of('chordOn').length, 1, 'nothing more this pass')
+  r.runTo(T0 + 4 - 0.2)
+  assert.equal(r.of('chordOn').length, 2, 'the next pass plays it')
+  close(r.of('chordOn')[1].time, T0 + 2 + 12 * spt(120))
+  // Melody and click are untouched by the toggles.
+  assert.equal(r.of('on').length, 4)
+  assert.equal(r.of('click').length, 8)
+  assert.equal(r.engine.lateSkipped, 0)
+})
+
+test('rapid off/on toggles: one silence per off, no duplicate or revived chords, the grid unchanged', () => {
+  const r = rig()
+  const c = song({ chords: [['C', 0, 24], ['F', 24, 24]], loopBars: 1, tempo: 120 })
+  r.engine.play(c, { click: false })
+  for (let k = 0; k < 10; k++) {
+    r.runTo(T0 + 0.1 + k * 0.137)
+    r.engine.setChords(k % 2 === 1)
+  }
+  r.engine.setChords(true)
+  r.engine.setChords(true) // repeated on: no effect
+  const silences = r.of('chordsSilence').length
+  assert.equal(silences, 5, 'one silence per switch off')
+  r.runTo(T0 + 6 - 0.2)
+  const ons = r.of('chordOn').map(e => e.time)
+  assert.equal(new Set(ons).size, ons.length, 'no chord booked twice')
+  for (const t of ons) {
+    const tick = Math.round((t - T0) / spt(120))
+    close(t, T0 + tick * spt(120))
+    assert.equal(tick % 24, 0, 'every chord on its own start')
+  }
+  // From the third pass on, both chords every pass.
+  assert.equal(ons.filter(t => t >= T0 + 4).length, 2)
 })
 
 test('play with chords off from the start books no chords', () => {

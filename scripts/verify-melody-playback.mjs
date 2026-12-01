@@ -220,6 +220,52 @@ try {
     check('One clock: the render starts on the first booked event', first !== undefined && Math.abs(first - T0) * 1000 <= TOL_MS, `first onset ${first === undefined ? 'none' : `${((first - T0) * 1000).toFixed(3)} ms`} from bar 1`)
   }
 
+  // ---------- 2d. Chords off cancels booked chords (review correction) ----------
+  // A chord booked inside the scheduling window but not yet sounding is
+  // silenced when chords are switched off: the render with the toggle is
+  // compared sample by sample with the same render with no chords at all
+  // (melody and click identical), so any difference is chord sound.
+  {
+    const spt120 = spt(120)
+    const attackAt = T0 + 12 * spt120 // the chord on beat 2
+    const melody = [{ pitch: 72, start: 0, length: 6 }, { pitch: 76, start: 24, length: 6 }]
+    const withChord = extra => comp(melody, { loopBars: 1, tempo: 120, harmony: [{ id: 1, start: 12, length: 24, chord: REC['C13 Split'] }], nextChordId: 2, ...extra })
+    const noChord = comp(melody, { loopBars: 1, tempo: 120 })
+    const base = { duration: 4.6, play: { click: true, proVoicing: true }, analyse: { slice: [0, 4.6] } }
+    const offAt = attackAt - 0.05 // booked (window 0.1 s), not yet sounding
+    const jobs = [
+      { ...base, composition: withChord(), chordToggles: [{ at: offAt, on: false }] },
+      { ...base, composition: noChord },
+      { ...base, composition: withChord() },
+      // Rapid toggles inside the window, ending on: the cancelled chord stays
+      // silent this pass; the next pass plays it on time.
+      { ...base, composition: withChord(), chordToggles: [{ at: offAt, on: false }, { at: offAt + 0.012, on: true }, { at: offAt + 0.024, on: false }, { at: offAt + 0.036, on: true }] },
+    ]
+    const [off, none, on, rapid] = await runAll(jobs)
+    const sr = 48000
+    const rms = (x, a, b) => { let q = 0; const i0 = Math.floor(a * sr); const i1 = Math.floor(b * sr); for (let i = i0; i < i1; i++) q += x[i] * x[i]; return Math.sqrt(q / Math.max(1, i1 - i0)) }
+    const diff = (a, b) => a.analysis.samples.map((v, i) => v - b.analysis.samples[i])
+    const chordLevel = rms(diff(on, none), attackAt, attackAt + 0.6)
+    const offLevel = rms(diff(off, none), attackAt - 0.02, attackAt + 0.6)
+    const rapidPass1 = rms(diff(rapid, none), attackAt - 0.02, attackAt + 0.6)
+    const nextAttack = attackAt + 2 // the next pass (1 bar = 2 s)
+    const d = diff(rapid, none)
+    let heardAt = null
+    for (let i = Math.floor((nextAttack - 0.2) * sr); i < Math.floor((nextAttack + 0.2) * sr); i++) if (Math.abs(d[i]) > 0.002) { heardAt = i / sr; break }
+    const rapidPass2 = rms(d, nextAttack, nextAttack + 0.6)
+    const bookedOff = off.booked.find(e => e.type === 'chordOn')
+    const db = x => (20 * Math.log10(x)).toFixed(0)
+    check('Chords off: a chord booked but not yet sounding is never heard', bookedOff && bookedOff.time > offAt && offLevel < 1e-4 && chordLevel > 1e-2, `chord adds RMS ${chordLevel.toExponential(1)} (${db(chordLevel)} dBFS) when left on; ${offLevel.toExponential(1)} (${db(offLevel)} dBFS) when switched off ${ms(bookedOff.time - offAt)} ms before its booked attack`)
+    // Melody and click: the whole render (melody notes at 0 and 1.06 s, clicks
+    // on every beat over two passes) differs from the chord-free render by
+    // no more than the silenced chord's residue, far below hearing.
+    const whole = rms(diff(off, none), 0, 4.4)
+    const melodyLevel = rms(none.analysis.samples, 0, 4.4)
+    check('Chords off: melody and click are unchanged by the toggle', whole < 1e-4 && melodyLevel > 1e-2, `whole render differs by RMS ${whole.toExponential(1)} (${db(whole)} dBFS) against melody and click at ${melodyLevel.toExponential(1)} (${db(melodyLevel)} dBFS)`)
+    check('Rapid off/on toggles: the cancelled chord stays silent; the next pass plays it on time', rapidPass1 < 1e-4 && rapidPass2 > 1e-2 && heardAt !== null && Math.abs(heardAt - nextAttack) * 1000 <= TOL_MS, `this pass ${rapidPass1.toExponential(1)}; next pass ${rapidPass2.toExponential(1)}, heard ${heardAt === null ? 'never' : `${((heardAt - nextAttack) * 1000).toFixed(3)} ms`} from its grid time`)
+    report.push({ check: 'chords off', chordRms: chordLevel, offRms: offLevel, rapidPass1Rms: rapidPass1, rapidPass2Rms: rapidPass2 })
+  }
+
   // ---------- 3. Keys chain latency is still what audio.js allows for ----------
   // The chain's delay depends on where an attack falls in the 128-frame
   // render block, so it is judged over many onsets at varied block positions:
