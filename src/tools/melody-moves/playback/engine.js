@@ -6,9 +6,11 @@
 // passed in, so the edge-case tests run in plain Node with a fake clock and
 // the real scheduler at its real window length.
 //
-//   play(composition, { fromBar, countIn, click })  always loops (D1-R38)
+//   play(composition, { fromBar, countIn, click, chords, proVoicing })
+//                         always loops (D1-R38)
 //   update(composition)   after every edit, undo or redo (D1-R39, R40)
 //   setClick(on)
+//   setChords(on)         hear the loop with or without chords (M2 PR 4)
 //   stop()                every sound released at once (D1-R41)
 //   position()            the audible playhead, for the view: the audio
 //                         clock minus the output latency, placed in the
@@ -21,9 +23,15 @@
 // at once if that is already past; one that is lengthened before its release
 // is booked sounds to its new end. Notes booked but not yet sounding keep
 // what was booked (they are inside the window: changes are heard next pass).
+// Chords follow the same rule (M2 PR 4): a sounding chord that is deleted,
+// moved or changed (different sounding pitches) stops at once; shortened, it
+// stops at its new end; lengthened before its release is booked, it sounds
+// to its new end. The output's chordAttack and chordRelease take the
+// chord's pitches together; chordsSilence(time) mutes and retires the chord
+// voice at once (switching chords off).
 import { createLookaheadScheduler, LOOKAHEAD_MS, SCHEDULE_AHEAD_SECONDS } from '../../../shared/audio/lookaheadScheduler.js'
 import { findNote } from '../core/composition.js'
-import { createPlaybackPlanner } from './planner.js'
+import { chordPitches, createPlaybackPlanner } from './planner.js'
 
 export const START_DELAY_SECONDS = 0.06
 
@@ -50,17 +58,21 @@ export function createPlaybackEngine({
       if (e.kind === 'off') { output.release(e.pitch, now); return }
       if (e.kind === 'on' || e.kind === 'click') { lateSkipped++; return }
     }
+    if (e.time < now - 0.001 && e.kind === 'chordOff') { output.chordRelease(e.pitches, now); return }
+    if (e.time < now - 0.001 && e.kind === 'chordOn') { lateSkipped++; return }
     if (e.kind === 'on') output.attack(e.pitch, e.time)
     else if (e.kind === 'off') output.release(e.pitch, e.time)
     else if (e.kind === 'click') output.click(e.time, e.level)
+    else if (e.kind === 'chordOn') output.chordAttack(e.pitches, e.time)
+    else if (e.kind === 'chordOff') output.chordRelease(e.pitches, e.time)
   }
 
   // onePass: count-in (if on) and one pass, then playback ends by itself and
   // onEnd is called once everything booked has been heard.
-  function play(composition, { fromBar = 0, countIn = false, click = true, onePass = false, onEnd } = {}) {
+  function play(composition, { fromBar = 0, countIn = false, click = true, chords = true, proVoicing = false, onePass = false, onEnd } = {}) {
     stop()
     output = createOutput()
-    const p = createPlaybackPlanner({ composition, fromBar, countIn, click, onePass, startTime: clock() + START_DELAY_SECONDS })
+    const p = createPlaybackPlanner({ composition, fromBar, countIn, click, chords, proVoicing, onePass, startTime: clock() + START_DELAY_SECONDS })
     planner = p
     scheduler = createLookaheadScheduler({
       clock,
@@ -109,7 +121,44 @@ export function createPlaybackEngine({
         planner.releaseVoice(v.key, t)
       }
     }
+    reconcileChordVoices(now)
     planner.prune(now)
+  }
+
+  const samePitches = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
+
+  // D1-R40 for chords already sounding (M2 PR 4), as for notes.
+  function reconcileChordVoices(now) {
+    const cur = planner.cursor
+    const harmony = planner.composition.harmony ?? []
+    for (const v of planner.chordVoices) {
+      if (v.onTime > now) continue
+      if (v.offCommitted && v.offTime <= now) continue
+      const h = harmony.find(x => x.id === v.chordId)
+      const pitches = h && chordPitches(h.chord, planner.proVoicing)
+      if (!h || h.start !== v.loopStart || !pitches || !samePitches(pitches, v.pitches)) {
+        output.chordRelease(v.pitches, now)
+        planner.releaseVoice(v.key, now)
+        continue
+      }
+      const newOffAbs = v.onAbs + h.length
+      const newOffTime = planner.timeOf(newOffAbs)
+      if (!v.offCommitted) {
+        if (newOffTime <= now) {
+          output.chordRelease(v.pitches, now)
+          planner.releaseVoice(v.key, now)
+        } else if (newOffAbs <= cur.abs) {
+          output.chordRelease(v.pitches, newOffTime)
+          planner.releaseVoice(v.key, newOffTime)
+        } else {
+          planner.setVoiceOff(v.key, newOffAbs)
+        }
+      } else if (newOffTime < v.offTime) {
+        const t = Math.max(now, newOffTime)
+        output.chordRelease(v.pitches, t)
+        planner.releaseVoice(v.key, t)
+      }
+    }
   }
 
   function update(composition) {
@@ -124,6 +173,30 @@ export function createPlaybackEngine({
   function setClick(on) {
     if (!planner) return
     planner.setClick(on)
+    scheduler.discardPending()
+    scheduler.pump()
+  }
+
+  // Chords off (review correction, 1 Dec 2026): nothing more is booked, and
+  // every chord already booked, sounding or not yet sounding, is silenced
+  // at once through the output's chordsSilence: the chord voice is muted
+  // and retired, so an attack already handed to the audio clock can never
+  // sound after harmony is switched off. Only reverb already sent decays.
+  // The voices are marked released, so switching chords on again never
+  // revives them: harmony returns from the next chord not yet booked, on a
+  // fresh chord voice. Melody, click and previews are untouched.
+  function setChords(on) {
+    if (!planner) return
+    if (planner.chordsOn === Boolean(on)) return
+    planner.setChords(on)
+    if (!on) {
+      const now = clock()
+      for (const v of planner.chordVoices) {
+        if (v.offCommitted && v.offTime <= now) continue
+        planner.releaseVoice(v.key, now)
+      }
+      output.chordsSilence(now)
+    }
     scheduler.discardPending()
     scheduler.pump()
   }
@@ -161,12 +234,15 @@ export function createPlaybackEngine({
     play,
     update,
     setClick,
+    setChords,
     stop,
     position,
     scheduledPosition,
     timeOfTick,
     passEndTime,
     get lateSkipped() { return lateSkipped },
+    // Chord ids met with a voicing that cannot be played (not representable).
+    get unplayableChords() { return planner ? planner.unplayable : [] },
     get playing() { return planner !== null },
     get planner() { return planner },
   }
