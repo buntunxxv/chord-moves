@@ -21,6 +21,7 @@
 import { DEFAULT_GRID_STEP, GRID_STEP_VALUES, HISTORY_LIMIT, MIN_NOTE_TICKS, TICKS_PER_BAR } from './constants.js'
 import { createComposition, findNote, loopEnd } from './composition.js'
 import * as edits from './edits.js'
+import * as chordEdits from './chordEdits.js'
 
 export function createEditor({ composition = createComposition(), gridStep = DEFAULT_GRID_STEP } = {}) {
   return { composition, selection: null, cursor: 0, gridStep, past: [], future: [] }
@@ -78,6 +79,19 @@ const EDITS = {
   setHome: (s, a) => ({ ...edits.setHome(s.composition, { tonic: a.pitchClass, type: a.frameType }), label: 'home note' }),
   setFrameType: (s, a) => ({ ...edits.setFrameType(s.composition, a.frameType), label: 'frame type' }),
   applySuggestedCentre: (s, a) => ({ ...edits.applySuggestedCentre(s.composition, { tonic: a.pitchClass, type: a.frameType }), label: 'apply suggested home' }),
+  // Chord edits (M2 PR 2). Each acts on action.id and takes any resolved
+  // record as plain data; the note selection is left as it is.
+  addChord: (s, a) => ({ ...chordEdits.addChord(s.composition, { start: a.start, length: a.length, record: a.record }), label: 'add chord' }),
+  replaceChord: (s, a) => onChord(s, a, () => ({ ...chordEdits.replaceChord(s.composition, a.id, a.record), label: 'change chord' })),
+  changeVoicingChoice: (s, a) => onChord(s, a, () => ({ ...chordEdits.changeVoicingChoice(s.composition, a.id, a.record), label: 'chord voicing' })),
+  changeBass: (s, a) => onChord(s, a, () => ({ ...chordEdits.changeBass(s.composition, a.id, a.record), label: 'chord bass' })),
+  deleteChord: (s, a) => onChord(s, a, () => ({ ...chordEdits.deleteChord(s.composition, a.id), label: 'delete chord' })),
+  moveChordTo: (s, a) => onChord(s, a, () => ({ ...chordEdits.moveChordTo(s.composition, a.id, a.start), label: 'move chord' })),
+  moveChordBy: (s, a) => onChord(s, a, () => ({ ...chordEdits.moveChordBy(s.composition, a.id, a.direction, a.step ?? s.gridStep), label: 'move chord' })),
+  setChordLength: (s, a) => onChord(s, a, () => ({ ...chordEdits.setChordLength(s.composition, a.id, a.length), label: 'chord length' })),
+  chordLonger: (s, a) => onChord(s, a, () => ({ ...chordEdits.lengthenChord(s.composition, a.id, a.step ?? s.gridStep), label: 'chord longer' })),
+  chordShorter: (s, a) => onChord(s, a, () => ({ ...chordEdits.shortenChord(s.composition, a.id, a.step ?? s.gridStep), label: 'chord shorter' })),
+  clearHarmony: s => ({ ...chordEdits.clearHarmony(s.composition), label: 'clear chords' }),
   rhythmPass: (s, a) => {
     const r = edits.applyRhythmPass(s.composition, { taps: a.taps, step: s.gridStep, pitch: a.pitch })
     return { ...r, selection: r.newIds?.[0] ?? s.selection, label: 'rhythm pass' }
@@ -96,6 +110,12 @@ function onSelected(s, a, run) {
   const id = a.id ?? s.selection
   if (id === null || !findNote(s.composition, id)) return noChange(s)
   return { selection: id, ...run(id) }
+}
+
+// Chord edits name their chord by id; with no such chord they do nothing.
+function onChord(s, a, run) {
+  if (a.id === undefined || a.id === null || !s.composition.harmony.some(ch => ch.id === a.id)) return noChange(s)
+  return run()
 }
 
 // Navigation: never an undo step.

@@ -2,7 +2,7 @@
 // now. The page keeps the melody the author was asked about; if it has
 // changed by the time they confirm, nothing is applied and they are asked
 // again (or told nothing needs confirming any more).
-import { loopChangeEffects, pitchName, rhythmPassEffects } from '../core/index.js'
+import { chordSymbol, loopChangeEffects, pitchName, rhythmPassEffects } from '../core/index.js'
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 const names = ns => ns.map(n => pitchName(n.pitch)).join(', ')
@@ -12,11 +12,14 @@ const names = ns => ns.map(n => pitchName(n.pitch)).join(', ')
 export function describeConfirmation(kind, params, composition) {
   if (kind === 'loop') {
     if (params.bars >= composition.loopBars) return null
-    const { removed, trimmed } = loopChangeEffects(composition, params.bars)
-    if (!removed.length && !trimmed.length) return null
+    const { removed, trimmed, chordsRemoved, chordsTrimmed } = loopChangeEffects(composition, params.bars)
+    if (!removed.length && !trimmed.length && !chordsRemoved.length && !chordsTrimmed.length) return null
     const parts = []
     if (removed.length) parts.push(`remove ${plural(removed.length, 'note')} (${names(removed)})`)
     if (trimmed.length) parts.push(`trim ${names(trimmed)}`)
+    // Chords too (M2 PR 2, D1-R9): named the same way.
+    if (chordsRemoved.length) parts.push(`remove ${plural(chordsRemoved.length, 'chord')} (${chordsRemoved.map(chordSymbol).join(', ')})`)
+    if (chordsTrimmed.length) parts.push(`trim ${chordsTrimmed.map(chordSymbol).join(', ')}`)
     return { message: `Shortening to ${plural(params.bars, 'bar')} will ${parts.join(' and ')}.`, okLabel: 'Shorten', cancelLabel: 'Cancel' }
   }
   if (kind === 'clear') {
