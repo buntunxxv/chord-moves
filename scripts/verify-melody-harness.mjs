@@ -5,6 +5,9 @@
 // delete, undo and redo by touch, mouse and keyboard; plus the D1 sizes,
 // tap vs scroll, hit-testing, confirmations in the page, saving, rotation,
 // export, playback, rhythm first, giving pitches and the timing check.
+// M2 PR 5: chords from Chord Moves, the chord list and its edits, the four
+// groups, the limitations note, the suggestion line, chords on/off, the
+// PR 4 review notes, and chord onsets in the timing check.
 //
 //   VITE_MELODY_MOVES=on npx vite build --outDir dist-melody-on
 //   node scripts/verify-melody-harness.mjs
@@ -373,6 +376,170 @@ try {
     await context.close()
   }
 
+  // ---------------- chords (M2 PR 5) ----------------
+  {
+    // Chord Moves' own storage, as Chord Moves writes it: a current
+    // progression and two saved ones (one longer than 8 chords).
+    const e = (chord, notes, k = 0) => ({ chord, notes, guitarPositionIndex: 0, keysPositionIndex: k })
+    const C = e('C', ['C4', 'E4', 'G4']); const Am = e('Am', ['A3', 'C4', 'E4']); const F = e('F', ['F3', 'A3', 'C4']); const G7 = e('G7', ['G3', 'B3', 'D4', 'F4'])
+    const current = [C, Am, F, G7, e('C7#9', ['C3', 'E3', 'G3', 'Bb3', 'D#4'], 1)]
+    const saved = [
+      { name: 'Verse', savedAt: '2026-11-28T09:00:00.000Z', chords: [e('Dm', ['D4', 'F4', 'A4']), G7, C] },
+      { name: 'Long', savedAt: '2026-11-29T09:00:00.000Z', chords: [C, F, G7, Am, C, F, G7, Am, F, G7] },
+      { name: 'Low', savedAt: null, chords: [C, e('C', ['C-1', 'E-1', 'G-1'], 1)] },
+    ]
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+    await context.addInitScript(({ current, saved }) => {
+      if (sessionStorage.getItem('seeded')) return
+      sessionStorage.setItem('seeded', '1')
+      localStorage.setItem('chordMovesProgression', JSON.stringify(current))
+      localStorage.setItem('chordMovesSavedProgressions', JSON.stringify(saved))
+      localStorage.setItem('cm_tier', 'pro')
+    }, { current, saved })
+    const page = await context.newPage()
+    const errors = []
+    const dialogs = []
+    page.on('pageerror', x => errors.push(String(x)))
+    page.on('dialog', d => { dialogs.push(d.message()); d.dismiss() })
+    await page.goto(URL_, { waitUntil: 'load' })
+    await page.waitForSelector('[data-testid="harness"]', { timeout: 30000 })
+    console.log('\nChords (desktop, Chord Moves data on this device, Pro voicings)')
+    const chords = () => page.$$eval('[data-testid="chord"]', els => els.map(x => ({ id: +x.dataset.chordId, symbol: x.dataset.symbol, start: +x.dataset.start, length: +x.dataset.length, text: x.textContent })))
+    const cmBefore = await page.evaluate(() => [localStorage.getItem('chordMovesProgression'), localStorage.getItem('chordMovesSavedProgressions')])
+    check('Chords: the voicing note says chords sound as Chord Moves plays them (Pro here)', (await page.textContent('[data-testid="chord-voicing-note"]')).includes('Pro voicings'))
+    check('Chords: the four groups are all offered, 25 types in all (AP 59)', (await page.$$('[data-testid="chord-group"]')).length === 4 && (await page.$$('[data-testid="chord-picker"] button[data-type-id]')).length === 25)
+    check('Chords: the limitations note lists L1 to L7', ((await page.textContent('[data-testid="limitations-note"]')).match(/\bL[1-7] /g) ?? []).length >= 7)
+
+    await page.getByTestId('import-open').click()
+    const opts = await page.$$eval('[data-testid="import-option"]', els => els.map(x => x.textContent))
+    check('Import offers the current progression and every saved one', opts.length === 4 && opts[0].includes('Current progression · 5 chords') && opts[1].includes('Saved "Verse"') && opts[2].includes('10 chords'), JSON.stringify(opts))
+    await page.getByTestId('import-go').click()
+    let cs = await chords()
+    check('Import: one bar per chord from bar 1 (Decision E)', JSON.stringify(cs.map(c => [c.symbol, c.start, c.length])) === JSON.stringify([['C', 0, 48], ['Am', 48, 48], ['F', 96, 48], ['G7', 144, 48], ['C7#9', 192, 48]]), JSON.stringify(cs))
+    check('Import: the loop grows to 8 bars to hold 5 chords', (await page.inputValue('select >> nth=0')) === '8')
+    check('Import: the chord lane shows each chord above the grid', (await page.$$('[data-testid="lane-chord"]')).length === 5)
+    check('Import: a six- or five-note chord is shown with its note count', cs[4].text.includes('5 notes'), cs[4].text)
+    const joins = await page.textContent('[data-testid="chord-joins"]').catch(() => '')
+    check('Neighbouring chords that release and strike the same pitch on one tick are listed', joins.includes('C → Am (C4 E4, bar 2 beat 1)'), joins)
+    const sug = await page.textContent('[data-testid="suggestion"]')
+    check('Import: the key reading is shown as a suggestion with its reason; the frame is unchanged (AC-23c)', /Suggested reading of the imported chords: C Major\./i.test(sug) && (await page.textContent('[data-testid="harness"]')).includes('(starting frame)'), sug)
+    await page.getByTestId('suggestion-apply').click()
+    check('Use as home: applying the suggestion is the author\'s own action', (await page.textContent('[data-testid="harness"]')).includes('(your frame)') && (await page.textContent('[data-testid="suggestion"]')).includes('This is your frame'))
+    await page.getByRole('button', { name: 'Undo', exact: true }).first().click()
+
+    // Re-import: existing chords are replaced only after a confirmation that names them.
+    await page.getByTestId('import-open').click()
+    await page.getByTestId('import-option').nth(2).click()
+    check('More than 8 chords: the author picks which 8', await page.isVisible('[data-testid="import-window"]'))
+    await page.selectOption('[data-testid="import-window"]', '2')
+    await page.getByTestId('import-go').click()
+    const msg = await page.textContent('[data-testid="confirm-message"]').catch(() => '')
+    check('Importing over chords asks first, in the page, naming the chords that go', /replaces the 5 chords already here \(C, Am, F, G7, C7#9\)/.test(msg), msg)
+    await confirmButton(page, 'Import').click()
+    cs = await chords()
+    check('…the chosen window (chords 3 to 10) is imported', cs.length === 8 && cs[0].symbol === 'G7' && cs[7].symbol === 'G7', JSON.stringify(cs.map(c => c.symbol)))
+    check('…and the two left out are named', (await page.textContent('[data-testid="status-line"]')).includes('Not imported: C (outside the 8 chords chosen), F (outside the 8 chords chosen)'))
+    await page.getByRole('button', { name: 'Undo', exact: true }).first().click()
+    cs = await chords()
+    check('One undo restores the previous chords exactly', cs.length === 5 && cs[4].symbol === 'C7#9')
+
+    // Chord edits as buttons.
+    await page.locator('[data-testid="chord"][data-symbol="F"]').click()
+    const sel = page.getByTestId('chord-selected')
+    check('Selecting a chord shows its construction and the pitches it sounds for you', (await sel.textContent()).includes('Construction: F A C') && (await sel.textContent()).includes('Sounding for you: F3 A3 C4'), await sel.textContent())
+    await sel.getByRole('button', { name: 'Shorter', exact: true }).click()
+    await sel.getByRole('button', { name: 'Later', exact: true }).click()
+    cs = await chords()
+    let f = cs.find(c => c.symbol === 'F')
+    check('Shorter and Later edit the chord by the grid step', f && f.length < 48 && f.start > 96, JSON.stringify(f))
+    await sel.getByRole('button', { name: 'Delete chord', exact: true }).click()
+    check('Delete chord removes it', !(await chords()).some(c => c.symbol === 'F'))
+    await button(page, 'Undo').click(); await button(page, 'Undo').click(); await button(page, 'Undo').click()
+    f = (await chords()).find(c => c.symbol === 'F')
+    check('Undo restores each chord edit in turn', f && f.start === 96 && f.length === 48, JSON.stringify(f))
+    // Change the voicing and the bass of a builder chord.
+    await page.locator('[data-testid="chord"][data-symbol="C"]').first().click()
+    await page.selectOption('[data-testid="chord-voicing"]', '1')
+    check('Voicing: Drop-2 for the selected chord', (await page.getByTestId('chord-selected').textContent()).includes('voicing: Drop-2'))
+    await page.selectOption('[data-testid="chord-bass"]', 'E')
+    check('Bass: a slash bass for the selected chord', (await chords()).some(c => c.symbol === 'C/E'))
+    // Add a chord from Group 4 at the cursor in an empty bar.
+    await page.getByRole('button', { name: 'Clear chords' }).click()
+    await page.locator('[data-testid="chord-picker"] button[data-type-id="13"]').click()
+    await page.getByTestId('add-chord').click()
+    cs = await chords()
+    check('Add a Group 4 chord at the cursor (C13, six notes)', cs.length === 1 && cs[0].symbol === 'C13' && cs[0].start === 0 && cs[0].text.includes('6 notes'), JSON.stringify(cs))
+    await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); await page.getByRole('button', { name: 'Undo', exact: true }).first().click()
+
+    // PR 4 review checks shown in the page.
+    await page.getByTestId('import-open').click()
+    await page.getByTestId('import-option').nth(3).click()
+    await page.getByTestId('import-go').click()
+    if (await page.isVisible('[data-testid="confirm"]')) await confirmButton(page, 'Import').click()
+    const skippedText = await page.textContent('[data-testid="chord-skipped"]').catch(() => '')
+    check('A voicing that playback and export leave out is warned about, with the reason', /^⚠ C \(bar 2 beat 1\) is not heard and not exported: Drop-2 \(Pro\) gives E-2, outside the MIDI range/.test(skippedText), skippedText)
+    check('…and is shown faded in the lane and as "not played" in the list', (await chords())[1].text.includes('not played'))
+    // A chord sustained over the bar playback starts from: C held for 2 bars.
+    await page.getByRole('button', { name: 'Clear chords' }).click()
+    const ruler = await page.locator('[data-testid="ruler"]').boundingBox()
+    const geo = await geometry(page)
+    await page.$eval('[data-testid="grid-scroll"]', el => { el.scrollLeft = 0 })
+    await page.mouse.click(geo.left + 3, ruler.y + ruler.height / 2)
+    await page.locator('[data-testid="chord-picker"] button[data-type-id="maj"]').click()
+    await page.getByTestId('add-chord').click()
+    for (let i = 0; i < 20 && !(await chords())[0]?.text.includes('2 bars'); i++) await page.getByTestId('chord-selected').getByRole('button', { name: 'Longer', exact: true }).click()
+    await page.locator('[data-testid="ruler"]').scrollIntoViewIfNeeded()
+    const ruler2 = await page.locator('[data-testid="ruler"]').boundingBox()
+    const geo2 = await geometry(page)
+    await page.mouse.click(geo2.left + (48 * geo2.col) / geo2.step + 3, ruler2.y + ruler2.height / 2)
+    const sus = await page.textContent('[data-testid="chord-sustained"]').catch(() => '')
+    check('Playing from a bar inside a sustained chord names that chord', sus.startsWith('Playing from bar 2: C started in bar 1'), `${sus} | chords ${JSON.stringify((await chords()).map(c => c.text))} | cursor ${await page.getAttribute('[data-testid="cursor"]', 'data-tick')}`)
+    // A melody pitch the chord also sounds.
+    await page.$eval('[data-testid="grid-scroll"]', el => { el.scrollLeft = 0 })
+    const ruler3 = await page.locator('[data-testid="ruler"]').boundingBox()
+    const geo3 = await geometry(page)
+    await page.mouse.click(geo3.left + 3, ruler3.y + ruler3.height / 2)
+    await page.locator('[data-testid="keyboard"] button[data-pitch="64"]').click()
+    const sh = await page.textContent('[data-testid="chord-shared"]').catch(() => '')
+    check('A pitch the melody and the chord sound together is listed', sh.includes('E4 with C (bar 1 beat 1)'), sh)
+
+    // Chords on and off while playing.
+    await page.locator('[data-testid="play"]').click()
+    await page.waitForTimeout(300)
+    await page.getByTestId('chords-on').uncheck()
+    await page.waitForTimeout(200)
+    await page.getByTestId('chords-on').check()
+    check('Chords on/off while playing keeps playing', (await page.textContent('[data-testid="play"]')) === 'Stop')
+    await page.locator('[data-testid="play"]').click()
+
+    const download = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-midi').click()]).then(([d]) => d)
+    check('Export MIDI with chords downloads a file', /\.mid$/.test(download.suggestedFilename()))
+    const cmAfter = await page.evaluate(() => [localStorage.getItem('chordMovesProgression'), localStorage.getItem('chordMovesSavedProgressions')])
+    check('Chord Moves\' stored progressions are byte-identical afterwards (AP 43)', cmAfter[0] === cmBefore[0] && cmAfter[1] === cmBefore[1])
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForSelector('[data-testid="harness"]')
+    check('Chords are saved on this device and restored on reload', (await chords()).some(c => c.symbol === 'C' && c.length === 96))
+    await sizes(page, 'Desktop with chords', 24)
+    check('Chords: no browser dialogue', dialogs.length === 0, dialogs.join(' | '))
+    check('Chords: no page errors', errors.length === 0, errors.join(' | '))
+    await context.close()
+  }
+
+  // Free voicings: a logged-out Chord Moves user hears Close.
+  {
+    const context = await browser.newContext({ viewport: { width: 1024, height: 768 } })
+    await context.addInitScript(() => { localStorage.setItem('chordMovesProgression', JSON.stringify([{ chord: 'C7#9', notes: ['C3', 'E3', 'G3', 'Bb3', 'D#4'], guitarPositionIndex: 0, keysPositionIndex: 1 }])) })
+    const page = await context.newPage()
+    await page.goto(URL_, { waitUntil: 'load' })
+    await page.waitForSelector('[data-testid="harness"]')
+    await page.getByTestId('import-open').click()
+    await page.getByTestId('import-go').click()
+    await page.locator('[data-testid="chord"]').first().click()
+    const t = await page.textContent('[data-testid="chord-selected"]')
+    check('Without Pro: Drop-2 chosen, Close heard, as in Chord Moves', (await page.textContent('[data-testid="chord-voicing-note"]')).includes('Close voicings') && t.includes('Drop-2 chosen; Close heard') && t.includes('Sounding for you: C3 E3 G3 Bb3 D#4'), t)
+    await context.close()
+  }
+
   // ---------------- audio unlock inside the first gesture ----------------
   {
     // A browser with the normal autoplay policy: audio may start only inside a gesture.
@@ -437,6 +604,7 @@ try {
     check('Timing check runs on the device and reports numbers', r && r.complete, r ? `raw n ${r.keysChainRawMs.n}, compensated n ${r.melodyCompensatedMs.n}, click n ${r.clickMs.n}, complete ${r.complete}` : json.slice(0, 200))
     if (r) check('Timing check: compensated melody measured on the device matches the render check (mean within ±0.5 ms, worst ±2 ms)', r.melodyCompensatedMs.n >= 8 && Math.abs(r.melodyCompensatedMs.meanMs) <= 0.5 && Math.abs(r.melodyCompensatedMs.worstMs) <= 2, `raw ${r.keysChainRawMs.minMs.toFixed(2)}–${r.keysChainRawMs.maxMs.toFixed(2)} ms; compensated (measured) ${r.melodyCompensatedMs.minMs.toFixed(2)}–${r.melodyCompensatedMs.maxMs.toFixed(2)} ms, mean ${r.melodyCompensatedMs.meanMs.toFixed(2)} ms; click worst ${r.clickMs.worstMs.toFixed(2)} ms at ${r.sampleRate} Hz`)
     if (r) check('Timing check: the raw delay is measured separately and is the larger one', r.keysChainRawMs.n >= 8 && r.keysChainRawMs.meanMs > 5)
+    if (r) check('Timing check: chord onsets, with the same compensation, measured in the same render (±2 ms)', r.chordCompensatedMs?.n === 8 && Math.abs(r.chordCompensatedMs.worstMs) <= 2 && Math.max(...r.chordCompensatedMs.notesPerChord) >= 6, r.chordCompensatedMs ? `${r.chordCompensatedMs.minMs.toFixed(2)}–${r.chordCompensatedMs.maxMs.toFixed(2)} ms, mean ${r.chordCompensatedMs.meanMs.toFixed(2)} ms; notes ${r.chordCompensatedMs.notesPerChord.join(',')}` : 'missing')
     check('Timing check: no page errors', errors.length === 0, errors.join(' | '))
     await context.close()
   }

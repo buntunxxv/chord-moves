@@ -345,3 +345,30 @@ test('a chord preview plays its pitches on the preview voice; Stop stops it; not
   assert.equal(heard.at(-1)[0], 'stop')
   assert.equal(await player.previewChord([]), false, 'nothing to preview')
 })
+
+// M2 PR 5 (carried from the PR 4 review): what the harness says about these
+// cases matches what playback books.
+test('PR 5: playing from a bar inside a sustained chord: it is first heard from its own start on the next pass, as a note is', () => {
+  const r = rig()
+  // C over bars 1–2 and a note held over the same bars; F in bar 3. Play from bar 2 of a 4-bar loop.
+  const c = song({ chords: [['C', 0, 96], ['F', 96, 48]], notes: [[72, 0, 96]], loopBars: 4, tempo: 120 })
+  r.engine.play(c, { fromBar: 1, click: false })
+  const pass = 3 * 48 * spt(120) // bars 2–4 in the first pass
+  const END = T0 + pass + 4 * 48 * spt(120) - 1e-6
+  r.runTo(END)
+  const ons = r.of('chordOn', END)
+  assert.deepEqual(ons.map(e => e.pitches), [REC.F.sounding.free.midi, REC.C.sounding.free.midi, REC.F.sounding.free.midi])
+  close(ons[0].time, T0 + 48 * spt(120), 'F at bar 3')
+  close(ons[1].time, T0 + pass, 'C at bar 1 of the next pass')
+  close(r.of('on')[0].time, T0 + pass, 'the held note likewise')
+})
+
+test('PR 5: neighbouring chords sharing a pitch: the release is booked before the attack on the same tick', () => {
+  const r = rig()
+  r.engine.play(song({ chords: [['C', 0, 48], ['Am', 48, 48]], loopBars: 2, tempo: 100 }), { click: false })
+  r.runTo(T0 + 2 * 48 * spt(100) - 1e-6)
+  const at = T0 + 48 * spt(100)
+  const sameTick = r.log.filter(e => (e.type === 'chordOff' || e.type === 'chordOn') && Math.abs(e.time - at) < 1e-9)
+  assert.deepEqual(sameTick.map(e => e.type), ['chordOff', 'chordOn'])
+  assert.deepEqual(sameTick[0].pitches.filter(p => sameTick[1].pitches.includes(p)), [60, 64], 'C4 and E4 released and struck again')
+})
