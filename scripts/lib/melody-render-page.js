@@ -27,6 +27,8 @@ export async function render(opts) {
           attack: (p, t) => { booked.push({ type: 'on', pitch: p, time: t }); out.attack(p, t) },
           release: (p, t) => { booked.push({ type: 'off', pitch: p, time: t }); out.release(p, t) },
           click: (t, l) => { booked.push({ type: 'click', level: l, time: t }); out.click(t, l) },
+          chordAttack: (ps, t) => { booked.push({ type: 'chordOn', pitches: [...ps], time: t }); out.chordAttack(ps, t) },
+          chordRelease: (ps, t) => { booked.push({ type: 'chordOff', pitches: [...ps], time: t }); out.chordRelease(ps, t) },
           stopAll: t => { booked.push({ type: 'stop', time: t }); out.stopAll(t) },
         }
       },

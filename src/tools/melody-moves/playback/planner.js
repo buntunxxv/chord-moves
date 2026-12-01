@@ -23,29 +23,50 @@
 // and a change after the window is heard in this pass. Sounding notes follow
 // the rest of R40 (playback/engine.js).
 //
-// Events, in time order; at one tick: off, pass, click, on.
+// Events, in time order; at one tick: off, chordOff, pass, click, chordOn, on.
 //   { kind: 'off', pitch, noteId, key }       release a sounding note
+//   { kind: 'chordOff', pitches, chordId, key } release a sounding chord
 //   { kind: 'pass', pass, loopTick }          a pass begins (for the playhead)
 //   { kind: 'click', level, countIn? }        'accent' on a bar's first beat
+//   { kind: 'chordOn', pitches, chordId, length } a chord starts (M2 PR 4)
 //   { kind: 'on', pitch, noteId, length }     a note starts
+//
+// Chords (M2 PR 4; AP 42, AC-10, AC-13): the harmony plays on the same
+// planner, timeline and clock as the melody and click, so tempo changes,
+// swing and D1-R40 apply to chords exactly as to notes. A chord sounds the
+// pitches Chord Moves plays for this user (the record's sounding layer for
+// the free or Pro voicing; `proVoicing` is given by the caller, for parity
+// only: AP 128 B). A voicing MIDI cannot represent is not played (its
+// record says why); it is counted in `unplayable`. Chords can be switched
+// off ("hear the loop without chords").
 // Each also has abs (tick), rank (order within the tick) and time (seconds).
 import { MIN_NOTE_TICKS, TICKS_PER_BAR, TICKS_PER_CROTCHET } from '../core/constants.js'
 import { findNote, loopEnd } from '../core/composition.js'
 import { secondsPerTick, swingTick, unswingTick } from '../core/timeline.js'
 
-const RANK = { off: 0, pass: 1, click: 2, on: 3 }
+const RANK = { off: 0, chordOff: 0.5, pass: 1, click: 2, chordOn: 2.5, on: 3 }
 const STEP = MIN_NOTE_TICKS // every event falls on the semiquaver grid
 
 // `onePass`: play the count-in (if any) and the first pass only. Nothing at
 // or after the end of that pass is booked except releases due exactly there,
 // so no second pass can be heard (rhythm-first entry, D1-R20).
-export function createPlaybackPlanner({ composition, fromBar = 0, countIn = false, click = true, startTime, onePass = false }) {
+// The pitches a chord record sounds for this voicing, or null if they
+// cannot be played (not representable in MIDI).
+export function chordPitches(record, proVoicing) {
+  const layer = record?.sounding?.[proVoicing ? 'pro' : 'free']
+  if (!layer || !layer.representable || !Array.isArray(layer.midi) || !layer.midi.length) return null
+  return layer.midi
+}
+
+export function createPlaybackPlanner({ composition, fromBar = 0, countIn = false, click = true, chords = true, proVoicing = false, startTime, onePass = false }) {
   let current = composition
   const firstAbs = countIn ? -TICKS_PER_BAR : 0
   const startLoopTick = Math.min(Math.max(0, Math.floor(fromBar)), composition.loopBars - 1) * TICKS_PER_BAR
   const segments = [{ abs: firstAbs, time: startTime, tempo: composition.tempo, feel: composition.feel, ref: swingTick(firstAbs, composition.feel) }]
   let freezes = [] // [{ untilAbs, composition }]: older melodies still in force before untilAbs
   let clickOn = click
+  let chordsOn = chords
+  const unplayable = new Set() // chord ids met with a voicing that cannot be played
   let cursor = { abs: firstAbs, rank: -1 } // the last booked event
   let pass = { index: 0, startAbs: 0, startLoopTick } // the pass the cursor is in
   // Recent committed passes, so the audible playhead can be placed in a pass
@@ -53,6 +74,7 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
   let passHistory = [pass]
   const firstPass = pass
   const voices = new Map() // key -> { key, noteId, pitch, loopStart, onAbs, onTime, offAbs, offCommitted, offTime }
+  const chordVoices = new Map() // key -> { key, chordId, pitches, loopStart, onAbs, onTime, offAbs, offCommitted, offTime }
   let voiceSeq = 0
 
   const segmentAtAbs = a => {
@@ -109,6 +131,10 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
     for (const v of voices.values()) {
       if (!v.offCommitted && v.offAbs === a) out.push({ kind: 'off', rank: RANK.off + 0.001 * i++, key: v.key, pitch: v.pitch, noteId: v.noteId })
     }
+    let j = 0
+    for (const v of chordVoices.values()) {
+      if (!v.offCommitted && v.offAbs === a) out.push({ kind: 'chordOff', rank: RANK.chordOff + 0.001 * j++, key: v.key, pitches: v.pitches, chordId: v.chordId })
+    }
     if (a < 0) {
       if (a % TICKS_PER_CROTCHET === 0) out.push({ kind: 'click', rank: RANK.click, level: a === firstAbs ? 'accent' : 'beat', countIn: true })
       return out
@@ -118,6 +144,14 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
     if (clickOn && p.loopTick % TICKS_PER_CROTCHET === 0) out.push({ kind: 'click', rank: RANK.click, level: p.loopTick % TICKS_PER_BAR === 0 ? 'accent' : 'beat' })
     const melody = melodyFor(a)
     const L = loopEnd(current)
+    if (chordsOn) {
+      const h = (melody.harmony ?? []).find(x => x.start === p.loopTick)
+      if (h && h.start < L) {
+        const pitches = chordPitches(h.chord, proVoicing)
+        if (pitches) out.push({ kind: 'chordOn', rank: RANK.chordOn, chordId: h.id, pitches, loopStart: h.start, length: Math.min(h.length, L - h.start) })
+        else unplayable.add(h.id)
+      }
+    }
     const n = melody.notes.find(x => x.start === p.loopTick)
     if (n && n.start < L) out.push({ kind: 'on', rank: RANK.on, noteId: n.id, pitch: n.pitch, loopStart: n.start, length: Math.min(n.length, L - n.start) })
     return out
@@ -134,7 +168,7 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
         if (!best || e.rank < best.rank) best = e
       }
       if (best) {
-        if (onePass && a >= 0 && passContaining(a).index > 0 && !(best.kind === 'off')) return null
+        if (onePass && a >= 0 && passContaining(a).index > 0 && best.kind !== 'off' && best.kind !== 'chordOff') return null
         return { ...best, abs: a, time: timeOf(a) }
       }
     }
@@ -158,6 +192,12 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
       voices.set(key, { key, noteId: e.noteId, pitch: e.pitch, loopStart: e.loopStart, onAbs: e.abs, onTime: e.time, offAbs: e.abs + e.length, offCommitted: false, offTime: null })
     } else if (e.kind === 'off') {
       const v = voices.get(e.key)
+      if (v) { v.offCommitted = true; v.offTime = e.time }
+    } else if (e.kind === 'chordOn') {
+      const key = ++voiceSeq
+      chordVoices.set(key, { key, chordId: e.chordId, pitches: e.pitches, loopStart: e.loopStart, onAbs: e.abs, onTime: e.time, offAbs: e.abs + e.length, offCommitted: false, offTime: null })
+    } else if (e.kind === 'chordOff') {
+      const v = chordVoices.get(e.key)
       if (v) { v.offCommitted = true; v.offTime = e.time }
     }
   }
@@ -206,12 +246,12 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
   }
 
   function releaseVoice(key, time) {
-    const v = voices.get(key)
+    const v = voices.get(key) ?? chordVoices.get(key)
     if (v) { v.offCommitted = true; v.offTime = time }
   }
 
   function setVoiceOff(key, offAbs) {
-    const v = voices.get(key)
+    const v = voices.get(key) ?? chordVoices.get(key)
     if (v && !v.offCommitted) v.offAbs = offAbs
   }
 
@@ -220,6 +260,7 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
   // the playhead. Called for every booked event.
   function prune(now) {
     for (const [k, v] of voices) if (v.offCommitted && v.offTime < now - 1) voices.delete(k)
+    for (const [k, v] of chordVoices) if (v.offCommitted && v.offTime < now - 1) chordVoices.delete(k)
     while (segments.length > 1 && segments[1].time <= now - 2 && segments[1].abs <= cursor.abs) segments.shift()
   }
 
@@ -247,6 +288,10 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
     commit,
     setComposition,
     setClick(on) { clickOn = Boolean(on) },
+    setChords(on) { chordsOn = Boolean(on) },
+    get chordsOn() { return chordsOn },
+    get proVoicing() { return proVoicing },
+    get unplayable() { return [...unplayable] },
     timeOf,
     absAt,
     positionAt,
@@ -256,7 +301,8 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
     // Where the first pass ends (absolute tick), for one-pass playback.
     firstPassEndAbs: () => passEnd(firstPass, pass === firstPass),
     get voices() { return [...voices.values()] },
-    get bookkeeping() { return { voices: voices.size, segments: segments.length, freezes: freezes.length, passes: passHistory.length } },
+    get chordVoices() { return [...chordVoices.values()] },
+    get bookkeeping() { return { voices: voices.size, chordVoices: chordVoices.size, segments: segments.length, freezes: freezes.length, passes: passHistory.length } },
     get cursor() { return { ...cursor } },
     get composition() { return current },
     findNote: id => findNote(current, id),

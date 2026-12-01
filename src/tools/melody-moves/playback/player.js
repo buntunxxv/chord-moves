@@ -44,6 +44,16 @@ export function createPlayer({ engine, preview, unlock, now }) {
     return true
   }
 
+  // A chord's sounding pitches, previewed together (M2 PR 4), with the same
+  // Stop and unlock rules as a note preview.
+  async function previewChord(pitches) {
+    const at = epoch
+    const r = await unlock()
+    if (at !== epoch || notStarted(r) || !preview.playChord || !pitches?.length) return false
+    preview.playChord(pitches, now())
+    return true
+  }
+
   function stop() {
     epoch++
     const t = now()
@@ -55,9 +65,11 @@ export function createPlayer({ engine, preview, unlock, now }) {
     unlock,
     play,
     preview: previewNote,
+    previewChord,
     stop,
     update: c => engine.update(c),
     setClick: on => engine.setClick(on),
+    setChords: on => engine.setChords(on),
     position: () => engine.position(),
     scheduledPosition: () => engine.scheduledPosition(),
     get playing() { return engine.playing },

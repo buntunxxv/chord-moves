@@ -25,6 +25,8 @@ import { scheduleClick } from '../../../shared/audio/clickVoices.js'
 import { createPlaybackEngine } from './engine.js'
 import { createPlayer } from './player.js'
 import { createGestureAudio } from './gestureAudio.js'
+import { safeStorage } from '../../../utils/safeStorage.js'
+import { readChordMovesProVoicing } from '../voicingEntitlement.js'
 
 // The shared Keys chain (src/audio/synth.js) reaches the speaker later than
 // it is booked: its compressor and limiter are dynamics compressors with a
@@ -43,7 +45,11 @@ import { createGestureAudio } from './gestureAudio.js'
 export const KEYS_CHAIN_LATENCY_SECONDS = 0.0134
 
 const VELOCITY = 0.8
+// Chords sit under the melody (AP 41). Pitches are exactly Chord Moves'
+// sounding pitches; only the level is Melody Moves' own.
+export const CHORD_VELOCITY = 0.6
 export const PREVIEW_SECONDS = 0.45
+export const CHORD_PREVIEW_SECONDS = 0.9
 const MUTE_SECONDS = 0.03
 const DISPOSE_AFTER_MS = 400
 
@@ -58,6 +64,9 @@ export function createSessionOutput(context = Tone.getContext(), { latencySecond
   const clickBus = raw.createGain()
   clickBus.gain.value = 1
   clickBus.connect(raw.destination)
+  // Chords (M2 PR 4): their own Keys synth on the same shared chain and the
+  // same clock, made on first use, with the same chain compensation.
+  let chordSynth = null
   let stopped = false
   // Never before now: a note booked late still sounds at once.
   const latency = latencySeconds
@@ -66,6 +75,12 @@ export function createSessionOutput(context = Tone.getContext(), { latencySecond
     attack(pitch, time) { if (!stopped) synth.triggerAttack(hz(pitch), early(time), VELOCITY) },
     release(pitch, time) { if (!stopped) synth.triggerRelease(hz(pitch), early(time)) },
     click(time, level) { if (!stopped) scheduleClick(raw, time, level, clickBus) },
+    chordAttack(pitches, time) {
+      if (stopped) return
+      chordSynth ??= createKeysSynth()
+      chordSynth.triggerAttack(pitches.map(hz), early(time), CHORD_VELOCITY)
+    },
+    chordRelease(pitches, time) { if (!stopped && chordSynth) chordSynth.triggerRelease(pitches.map(hz), early(time)) },
     stopAll(time) {
       if (stopped) return
       stopped = true
@@ -76,9 +91,17 @@ export function createSessionOutput(context = Tone.getContext(), { latencySecond
       clickBus.gain.cancelScheduledValues(time)
       clickBus.gain.setValueAtTime(clickBus.gain.value, time)
       clickBus.gain.linearRampToValueAtTime(0, time + MUTE_SECONDS)
-      setTimeout(() => { synth.dispose(); clickBus.disconnect() }, DISPOSE_AFTER_MS)
+      const chords = chordSynth
+      if (chords) {
+        chords.releaseAll(time)
+        chords.volume.cancelScheduledValues(time)
+        chords.volume.setValueAtTime(chords.volume.value, time)
+        chords.volume.linearRampToValueAtTime(-80, time + MUTE_SECONDS)
+      }
+      setTimeout(() => { synth.dispose(); chords?.dispose(); clickBus.disconnect() }, DISPOSE_AFTER_MS)
     },
     synth,
+    get chordSynth() { return chordSynth },
   }
 }
 
@@ -93,6 +116,12 @@ export function createPreviewVoice(context = Tone.getContext()) {
     play(pitch, time) {
       synth ??= createKeysSynth()
       synth.triggerAttackRelease(hz(pitch), PREVIEW_SECONDS, early(time), VELOCITY)
+    },
+    // A chord preview (M2 PR 4): its sounding pitches together, on the same
+    // separate preview voice, so it never changes what playback books.
+    playChord(pitches, time) {
+      synth ??= createKeysSynth()
+      synth.triggerAttackRelease(pitches.map(hz), CHORD_PREVIEW_SECONDS, early(time), CHORD_VELOCITY)
     },
     stopAll(time) {
       if (!synth) return
@@ -143,6 +172,9 @@ export function createMelodyPlayer({ onAudioLog } = {}) {
   const player = createPlayer({ engine, preview: createPreviewVoice(), unlock: () => gesture.unlock(), now: clock })
   return {
     ...player,
+    // Chords sound as Chord Moves plays them for this user (parity only,
+    // AP 128 B): read at each Play, unless the caller says.
+    play: (composition, options = {}) => player.play(composition, { proVoicing: readChordMovesProVoicing(k => safeStorage.getItem(k)), ...options }),
     // The page calls this when it is hidden or shown again (screen lock,
     // app switch): the next gesture restarts the context fully.
     audioInterrupted: reason => gesture.markInterrupted(reason),

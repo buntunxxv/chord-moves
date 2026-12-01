@@ -20,6 +20,8 @@ import { earlyTapWindow, givingAfterChange } from './harness/interaction.js'
 import { describeConfirmation, resolveConfirmation } from './harness/confirm.js'
 import { createTransport } from './harness/transport.js'
 import { createMelodyPlayer } from './playback/audio.js'
+import { readChordMovesProVoicing } from './voicingEntitlement.js'
+import { safeStorage } from '../../utils/safeStorage.js'
 
 export const MELODY_MOVES_TITLE = 'Melody Moves (in development) — Kynda Learning'
 const TimingCheck = lazy(() => import('./harness/TimingCheck.jsx'))
@@ -625,6 +627,8 @@ function Harness() {
   )
 
   function exportMidi() {
-    downloadMidiFile(buildMelodyMidiBytes(editorRef.current.composition), melodyFilename(editorRef.current.composition))
+    // Chords export as they sound for this user (parity only, AP 128 B).
+    const proVoicing = readChordMovesProVoicing(k => safeStorage.getItem(k))
+    downloadMidiFile(buildMelodyMidiBytes(editorRef.current.composition, { proVoicing }), melodyFilename(editorRef.current.composition))
   }
 }
