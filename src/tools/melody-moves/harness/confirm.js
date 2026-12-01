@@ -2,7 +2,7 @@
 // now. The page keeps the melody the author was asked about; if it has
 // changed by the time they confirm, nothing is applied and they are asked
 // again (or told nothing needs confirming any more).
-import { chordSymbol, loopChangeEffects, pitchName, rhythmPassEffects } from '../core/index.js'
+import { chordSymbol, loopChangeEffects, pitchName, planImport, rhythmPassEffects } from '../core/index.js'
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 const names = ns => ns.map(n => pitchName(n.pitch)).join(', ')
@@ -31,6 +31,18 @@ export function describeConfirmation(kind, params, composition) {
     if (!e.replaced.length && !e.shortened.length) return null
     const what = [...e.replaced.map(n => `replace ${pitchName(n.pitch)}`), ...e.shortened.map(n => `shorten ${pitchName(n.pitch)}`)]
     return { message: `Applying these taps will ${what.join(', ')}.`, okLabel: 'Apply', cancelLabel: 'Discard' }
+  }
+  // Import (M2 PR 3, Decision E): existing harmony is replaced only after
+  // the author confirms, told how many chords go. Nothing to replace: no
+  // question.
+  if (kind === 'import') {
+    const { replaces } = planImport(composition, params)
+    if (!replaces.length) return null
+    return {
+      message: `Importing replaces the ${plural(replaces.length, 'chord')} already here (${replaces.map(chordSymbol).join(', ')}). Your melody stays as it is.`,
+      okLabel: 'Import',
+      cancelLabel: 'Cancel',
+    }
   }
   throw new RangeError(`Unknown confirmation ${kind}`)
 }

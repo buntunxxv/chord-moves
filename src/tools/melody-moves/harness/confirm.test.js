@@ -62,3 +62,14 @@ test('loop shortening names the chords it would remove or trim too (M2 PR 2, D1-
   const onlyChords = createComposition({ loopBars: 2, ...harmony([['C', 0, 96]]) })
   assert.equal(describeConfirmation('loop', { bars: 1 }, onlyChords).message, 'Shortening to 1 bar will trim C.', 'chords alone still need asking')
 })
+
+test('an import that would replace chords is asked about, naming how many go (M2 PR 3)', async () => {
+  const { harmony, REC } = await import('../core/testHelpers.js')
+  const params = { entries: [{ record: REC.C }, { record: REC.F }] }
+  assert.equal(describeConfirmation('import', params, createComposition()), null, 'no harmony yet: no question')
+  const c = createComposition({ ...harmony([['Am', 0, 48], ['G7', 48, 48]]) })
+  const d = describeConfirmation('import', params, c)
+  assert.equal(d.message, 'Importing replaces the 2 chords already here (Am, G7). Your melody stays as it is.')
+  assert.equal(d.okLabel, 'Import')
+  assert.deepEqual(resolveConfirmation({ kind: 'import', params, composition: c }, c), { apply: true })
+})

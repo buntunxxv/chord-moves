@@ -9,8 +9,12 @@
 //                   the author chooses a home or applies a suggestion. Set in
 //                   the same action as the frame's home, so when set it is
 //                   always the working frame's home (checked by the invariant).
-//   inferredCentre  a reading inferred from the melody, filled by analysis in
-//                   M3. No edit writes it, and it never changes the other two.
+//   inferredCentre  a reading of where home is, never applied by itself. From
+//                   M2 an import of chords stores a key reading of them here
+//                   (inferredReading holds its tonic, key type and reason);
+//                   M3 analysis of the melody will fill it too. No other edit
+//                   writes it, and it never changes the other two (AP 57).
+//                   Applying it is the author's own action (applySuggestedCentre).
 // The first note is never taken as home: no note edit touches these values.
 import { pitchClass, inPlayableRange } from './pitch.js'
 
@@ -24,7 +28,7 @@ export const FRAME_TYPES = Object.freeze({
 export const STARTING_FRAME = Object.freeze({ tonic: 0, type: 'major-pentatonic', source: 'starting' })
 
 export function createTonalCentre() {
-  return { frame: { ...STARTING_FRAME }, intendedCentre: null, inferredCentre: null }
+  return { frame: { ...STARTING_FRAME }, intendedCentre: null, inferredCentre: null, inferredReading: null }
 }
 
 export function isValidFrame(frame) {
@@ -48,4 +52,12 @@ export function frameStep(midi, frame, direction) {
     if (inFrame(p, frame)) return p
   }
   return null
+}
+
+// The reading behind an inferred centre (M2 PR 3): { tonic, type, reason,
+// source } where source says what it was read from ('import').
+export const READING_SOURCES = Object.freeze(['import'])
+export function isValidReading(r) {
+  return Boolean(r) && isValidPitchClass(r.tonic) && Object.hasOwn(FRAME_TYPES, r.type) &&
+    typeof r.reason === 'string' && r.reason.length > 0 && READING_SOURCES.includes(r.source)
 }

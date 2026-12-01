@@ -22,8 +22,13 @@ import { REC, rng } from './testHelpers.js'
 // action that may trim or remove chords, named in its confirmation.
 const HARMONY_ACTIONS = new Set([
   'addChord', 'replaceChord', 'changeVoicingChoice', 'changeBass', 'deleteChord', 'moveChordTo', 'moveChordBy',
-  'setChordLength', 'chordLonger', 'chordShorter', 'clearHarmony', 'setLoopBars', 'undo', 'redo',
+  'setChordLength', 'chordLonger', 'chordShorter', 'clearHarmony', 'setLoopBars', 'importProgression', 'undo', 'redo',
 ])
+// AC-23b: the working frame and intended centre change only on an explicit
+// author action; the inferred reading only on an import (M2 PR 3).
+const FRAME_ACTIONS = new Set(['setHome', 'setFrameType', 'applySuggestedCentre', 'undo', 'redo'])
+const READING_ACTIONS = new Set(['importProgression', 'undo', 'redo'])
+const IMPORT_NAMES = ['C', 'F', 'G7', 'Am', 'Dm7', 'Am/G', 'C11', 'Cadd9', 'F# · B · F (notes only)', 'C#maj7#11 (named import)', 'C low Drop-2 (unrepresentable)']
 const RECORDS = Object.values(REC)
 const NAME_BY_JSON = new Map(Object.entries(REC).map(([n, r]) => [JSON.stringify(r), n]))
 const fixtureName = record => NAME_BY_JSON.get(JSON.stringify(record))
@@ -91,6 +96,13 @@ function randomAction(r, s) {
     () => ({ type: 'setChordLength', id: chordId(), length: int(1, 40) * 3 }),
     () => ({ type: pick(['chordLonger', 'chordShorter']), id: chordId(), step: pick([3, 6, 12]) }),
     () => (r() < 0.15 ? { type: 'clearHarmony' } : { type: 'select', id: noteId() ?? 0 }),
+    // Imports (M2 PR 3): 0 to 11 entries, some unreadable, a random window.
+    () => {
+      const n = int(0, 11)
+      const list = Array.from({ length: n }, () => (r() < 0.1 ? { record: null, reasons: ['not a playable note'], symbol: 'X' } : { record: REC[pick(IMPORT_NAMES)] }))
+      const source = r() < 0.5 ? { kind: 'current', name: null, savedAt: null, readerVersion: 1 } : { kind: 'saved', name: 'Song', savedAt: '2026-11-30T10:00:00.000Z', readerVersion: 1 }
+      return { type: 'importProgression', entries: list, start: int(0, Math.max(0, n - 8)), source }
+    },
     () => ({ type: pick(['selectNext', 'selectPrev', 'deselect']) }),
     () => ({ type: 'setCursor', tick: int(0, L / 3 - 1) * 3 }),
     () => ({ type: 'setGridStep', step: pick([3, 6, 12]) }),
@@ -123,7 +135,7 @@ function checkState(s, where) {
   // AP 57: once set, the intended centre is the working frame's home.
   const tc = c.tonalCentre
   assert.ok(tc.intendedCentre === null || tc.intendedCentre === tc.frame.tonic, `${where}: intended centre and frame home disagree`)
-  assert.equal(tc.inferredCentre, null, `${where}: an edit wrote the inferred centre`)
+  assert.ok(tc.inferredReading === null || tc.inferredReading.source === 'import', `${where}: an inferred reading from something other than an import`)
 }
 
 function runSeed(seed) {
@@ -132,13 +144,22 @@ function runSeed(seed) {
   const initial = snapshot(s)
   const shadowPast = []
   let shadowFuture = []
-  const counts = { actions: 0, steps: 0, undo: 0, redo: 0, nav: 0, chordEdits: 0 }
+  const counts = { actions: 0, steps: 0, undo: 0, redo: 0, nav: 0, chordEdits: 0, imports: 0 }
   for (let i = 0; i < ACTIONS_PER_RUN; i++) {
     const action = randomAction(r, s)
     const where = `seed ${seed}, action ${i} (${action.type})`
     const before = snapshot(s)
     const result = dispatch(s, action)
     counts.actions++
+    const tcBefore = s.composition.tonalCentre
+    const tcAfter = result.state.composition.tonalCentre
+    if (!FRAME_ACTIONS.has(action.type)) {
+      assert.deepEqual([tcAfter.frame, tcAfter.intendedCentre], [tcBefore.frame, tcBefore.intendedCentre], `${where}: the frame changed without the author's action (AC-23b)`)
+    }
+    if (!READING_ACTIONS.has(action.type)) {
+      assert.deepEqual([tcAfter.inferredCentre, tcAfter.inferredReading], [tcBefore.inferredCentre, tcBefore.inferredReading], `${where}: the inferred reading changed without an import`)
+    }
+    if (action.type === 'importProgression' && result.changed) counts.imports = (counts.imports ?? 0) + 1
     if (!HARMONY_ACTIONS.has(action.type)) {
       assert.equal(result.state.composition.harmony, s.composition.harmony, `${where}: harmony changed without a chord edit (AC-31)`)
     }
@@ -190,12 +211,13 @@ function runSeed(seed) {
 }
 
 test(`randomised runs: ${SEEDS} seeds × ${ACTIONS_PER_RUN} actions, undo/redo exact and invariant held`, () => {
-  const totals = { actions: 0, steps: 0, undo: 0, redo: 0, nav: 0, chordEdits: 0 }
+  const totals = { actions: 0, steps: 0, undo: 0, redo: 0, nav: 0, chordEdits: 0, imports: 0 }
   for (let seed = 1; seed <= SEEDS; seed++) {
     const { counts } = runSeed(seed)
     assert.ok(counts.actions >= 200, 'at least 200 actions per run')
     assert.ok(counts.undo > 0 && counts.redo > 0, `seed ${seed} exercised undo and redo`)
     assert.ok(counts.chordEdits > 0, `seed ${seed} exercised chord edits`)
+    assert.ok(counts.imports > 0, `seed ${seed} exercised imports`)
     for (const k of Object.keys(totals)) totals[k] += counts[k]
   }
   // Reported in the test name's output for the PR evidence.

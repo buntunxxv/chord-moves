@@ -13,7 +13,8 @@ import {
   DEFAULT_FEEL, DEFAULT_LOOP_BARS, DEFAULT_TEMPO, FEELS, LOOP_BAR_OPTIONS,
   MIN_NOTE_TICKS, TEMPO_MAX, TEMPO_MIN, TICKS_PER_BAR,
 } from './constants.js'
-import { createTonalCentre, isValidFrame, isValidPitchClass } from './frame.js'
+import { createTonalCentre, isValidFrame, isValidPitchClass, isValidReading } from './frame.js'
+import { checkImportInfo } from './importHarmony.js'
 import { checkHarmony, sortChords } from './harmony.js'
 import { inPlayableRange } from './pitch.js'
 
@@ -27,6 +28,7 @@ export function createComposition(overrides = {}) {
     nextId: 1,
     harmony: [],
     nextChordId: 1,
+    importInfo: null, // where the harmony was imported from (M2 PR 3), or null
     ...overrides,
   }
   return { ...c, notes: sortNotes(c.notes), harmony: sortChords(c.harmony) }
@@ -60,6 +62,8 @@ export function checkInvariant(c) {
   if (!tc || !isValidFrame(tc.frame)) problems.push('working frame missing or invalid')
   if (tc && tc.intendedCentre !== null && !isValidPitchClass(tc.intendedCentre)) problems.push('intended centre invalid')
   if (tc && tc.inferredCentre !== null && !isValidPitchClass(tc.inferredCentre)) problems.push('inferred centre invalid')
+  if (tc && tc.inferredReading !== null && !isValidReading(tc.inferredReading)) problems.push('inferred reading invalid')
+  if (tc && tc.inferredReading && tc.inferredCentre !== tc.inferredReading.tonic) problems.push('inferred centre differs from its reading')
   // AP 57 / spec section 5: the intended centre, once set, is the working
   // frame's home; the starting frame has no intended centre.
   if (tc && tc.intendedCentre !== null && tc.frame && tc.intendedCentre !== tc.frame.tonic) problems.push('intended centre differs from the working frame\'s home')
@@ -83,6 +87,7 @@ export function checkInvariant(c) {
     }
   })
   problems.push(...checkHarmony(c))
+  problems.push(...checkImportInfo(c.importInfo))
   return problems
 }
 
