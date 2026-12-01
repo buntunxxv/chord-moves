@@ -16,11 +16,18 @@
 //     named as not imported with the reader's reason: nothing is dropped
 //     silently, and the chords after it keep their places;
 //   - the working frame and the intended centre never change (AP 57). A key
-//     reading of the imported chords is stored as the inferred centre, with
-//     its reason, as a suggestion only.
+//     reading of the imported chords (keyReading.js) is stored as the
+//     inferred centre, with its reason, as a suggestion only, and only when
+//     the chords give evidence for one key. An ambiguous reading or none is
+//     recorded in importInfo.keyReading and leaves the inferred centre empty.
+//   - the reading describes the chords as imported, not the current
+//     harmony: importInfo.harmonyAtImport keeps what was imported, and
+//     importReadingStatus() says whether the harmony has since been edited
+//     or cleared, so the reading is never shown as describing chords it was
+//     not read from. Live reading of the current harmony is M3's.
 import { LOOP_BAR_OPTIONS, TICKS_PER_BAR } from './constants.js'
 import { checkChordRecord, sortChords } from './harmony.js'
-import { readKeyFromChords } from './keyReading.js'
+import { KEY_READING_STATUSES, readKeyFromChords } from './keyReading.js'
 import { PITCH_CLASS_NAMES } from './pitch.js'
 import { FRAME_TYPES } from './frame.js'
 
@@ -91,7 +98,8 @@ export function importProgression(c, { entries, start = 0, source }) {
   })))
   const reading = readKeyFromChords(harmony.map(h => ({ record: h.chord, length: h.length })))
   const tc = c.tonalCentre
-  const tonalCentre = reading
+  const suggested = reading && reading.status === 'suggested'
+  const tonalCentre = suggested
     ? { ...tc, inferredCentre: reading.tonic, inferredReading: { tonic: reading.tonic, type: reading.type, reason: reading.reason, source: 'import' } }
     : { ...tc, inferredCentre: null, inferredReading: null }
   const importInfo = {
@@ -101,6 +109,10 @@ export function importProgression(c, { entries, start = 0, source }) {
     readerVersion: source.readerVersion,
     window: plan.window,
     notImported: plan.notImported,
+    keyReading: reading
+      ? { status: reading.status, reason: reading.reason, candidates: reading.candidates.map(k => ({ tonic: k.tonic, type: k.type })) }
+      : null,
+    harmonyAtImport: harmony.map(harmonySignature),
   }
   const from = source.kind === 'saved' ? `the saved progression "${source.name}"` : 'the current Chord Moves progression'
   const reports = [report('imported', `Imported ${plural(plan.chords.length, 'chord')} from ${from}, one bar each`)]
@@ -109,9 +121,11 @@ export function importProgression(c, { entries, start = 0, source }) {
   if (plan.notImported.length) {
     reports.push(report('not-imported', `Not imported: ${plan.notImported.map(n => `${n.symbol ?? `chord ${n.index + 1}`} (${n.reason})`).join(', ')}`))
   }
-  if (reading) {
+  if (suggested) {
     const name = `${PITCH_CLASS_NAMES[reading.tonic]} ${FRAME_TYPES[reading.type].name}`
     reports.push(report('suggestion', `Suggested reading: ${name}. ${reading.reason}. Your frame is unchanged.`))
+  } else if (reading) {
+    reports.push(report('suggestion', `No key suggested. ${reading.reason}. Your frame is unchanged.`))
   }
   return {
     composition: { ...c, harmony, nextChordId: firstId + harmony.length, loopBars: plan.loopBars, tonalCentre, importInfo },
@@ -119,6 +133,62 @@ export function importProgression(c, { entries, start = 0, source }) {
     reports,
     newIds: harmony.map(h => h.id),
   }
+}
+
+// What identifies an imported chord for importReadingStatus: its place, its
+// length, its name and the pitches it sounds. Any chord edit changes one.
+export function harmonySignature(h) {
+  return {
+    start: h.start,
+    length: h.length,
+    symbol: h.chord.identity.symbol,
+    stored: h.chord.stored.midi.join(' '),
+    voicingChoice: h.chord.stored.voicingChoice,
+  }
+}
+
+// Whether the import's key reading still describes the harmony:
+//   'none'      nothing was imported (no reading to describe);
+//   'unchanged' the harmony is exactly as imported;
+//   'edited'    chords have since been added, removed, moved, resized or changed;
+//   'cleared'   the harmony has since been cleared.
+// Pure; the reading itself is never changed by an edit (AP 57), only labelled.
+export function importReadingStatus(c) {
+  const info = c.importInfo
+  if (!info || !Array.isArray(info.harmonyAtImport)) return 'none'
+  if (!c.harmony.length) return 'cleared'
+  const now = c.harmony.map(harmonySignature)
+  return JSON.stringify(now) === JSON.stringify(info.harmonyAtImport) ? 'unchanged' : 'edited'
+}
+
+// How to label the import reading for the author, given that status.
+export function describeImportReading(c) {
+  const info = c.importInfo
+  const status = importReadingStatus(c)
+  if (status === 'none' || !info.keyReading) return null
+  const note = {
+    unchanged: 'This reading describes the chords as imported.',
+    edited: 'This reading describes the chords as first imported; they have changed since, so it does not describe the chords now.',
+    cleared: 'This reading describes the chords as first imported; those chords have since been cleared.',
+  }[status]
+  return { status, keyReading: info.keyReading, note }
+}
+
+const isKeyRef = k => Boolean(k) && Number.isInteger(k.tonic) && k.tonic >= 0 && k.tonic < 12 && (k.type === 'major' || k.type === 'minor')
+
+function checkKeyReading(r) {
+  if (r === null) return []
+  if (!r || typeof r !== 'object' || !KEY_READING_STATUSES.includes(r.status) || typeof r.reason !== 'string' || !r.reason) return ['import key reading invalid']
+  if (!Array.isArray(r.candidates) || !r.candidates.every(isKeyRef)) return ['import key reading candidates invalid']
+  const n = r.candidates.length
+  if ((r.status === 'suggested' && n !== 1) || (r.status === 'ambiguous' && n < 2) || (r.status === 'none' && n !== 0)) return ['import key reading candidates invalid']
+  return []
+}
+
+function checkSignatures(list) {
+  if (!Array.isArray(list)) return ['import harmony record invalid']
+  const okSig = s => s && [s.start, s.length, s.voicingChoice].every(Number.isInteger) && typeof s.symbol === 'string' && typeof s.stored === 'string'
+  return list.every(okSig) ? [] : ['import harmony record invalid']
 }
 
 // Shape of composition.importInfo, for the invariant and restored data.
@@ -133,5 +203,6 @@ export function checkImportInfo(info) {
   const w = info.window
   if (!w || ![w.start, w.count, w.total].every(Number.isInteger) || w.start < 0 || w.count < 1 || w.count > IMPORT_MAX_CHORDS || w.start + w.count > w.total) p.push('import window invalid')
   if (!Array.isArray(info.notImported) || !info.notImported.every(n => n && Number.isInteger(n.index) && typeof n.reason === 'string' && (n.symbol === null || typeof n.symbol === 'string'))) p.push('import not-imported list invalid')
+  p.push(...checkKeyReading(info.keyReading ?? null), ...checkSignatures(info.harmonyAtImport))
   return p
 }

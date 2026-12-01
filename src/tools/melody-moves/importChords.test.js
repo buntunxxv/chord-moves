@@ -72,7 +72,10 @@ test('AC-16: imported chords sound with exactly the pitches Chord Moves plays, f
 test('a saved progression imports with its name and date; more than 8 chords use the chosen window', () => {
   const { options } = readImportOptions(chordMoves().getItem)
   const verse = dispatch(createEditor(), importAction(options[1])).state.composition
-  assert.deepEqual(verse.importInfo, { source: 'saved', name: 'Verse', savedAt: '2026-11-28T09:00:00.000Z', readerVersion: 1, window: { start: 0, count: 3, total: 3 }, notImported: [] })
+  const { keyReading, harmonyAtImport, ...info } = verse.importInfo
+  assert.deepEqual(info, { source: 'saved', name: 'Verse', savedAt: '2026-11-28T09:00:00.000Z', readerVersion: 1, window: { start: 0, count: 3, total: 3 }, notImported: [] })
+  assert.ok(['suggested', 'ambiguous', 'none'].includes(keyReading.status))
+  assert.equal(harmonyAtImport.length, 3)
   const long = dispatch(createEditor(), importAction(options[2], { start: 1 })).state.composition
   assert.equal(long.harmony.length, 8)
   assert.equal(long.loopBars, 8)

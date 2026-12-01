@@ -29,10 +29,16 @@
 // inferred reading. Every restored chord record is checked for shape and
 // musical consistency (checkChordRecord, through the core invariant): one bad
 // chord sends the whole stored melody to recovery, never a partial load.
-// Version 1 data still loads, as a version 2 composition with empty harmony;
-// it is written as version 2 only by the next save, which is verified like
-// every save, so the version 1 copy stays on the device until a verified
-// version 2 copy replaces it. Newer or unknown versions go to recovery.
+// Version 1 data still loads, as a version 2 composition with empty harmony.
+// Migration protection (review correction, 1 Dec 2026): before the first
+// version 2 write replaces it, the version 1 data is copied to a new
+// recovery key and the copy is read back and verified. If that copy cannot
+// be made and verified, the main key is not written at all, and the status
+// says not saved with the reason. So a version 2 write that then fails to
+// read back can never lose the version 1 melody: it stays recoverable from
+// its verified copy, including after the store restarts. This happens once
+// per load of version 1 data, not on ordinary autosaves. Newer or unknown
+// versions go to recovery.
 //
 // The backend is injectable so the failure cases are tested in plain Node.
 import { readChecked, storageBacking, writeChecked } from '../../utils/safeStorage.js'
@@ -64,6 +70,7 @@ const MESSAGES = {
   quota: 'Not saved: this device has no room left for Melody Moves. Export MIDI to keep your melody.',
   failed: 'Not saved: the last save did not reach this device. Export MIDI to keep your melody.',
   verify: 'Not saved: the saved copy did not read back the same. Export MIDI to keep your melody.',
+  'migration-copy-failed': 'Not saved: before saving in the new format, Melody Moves could not keep a safe copy of the melody already on this device, so nothing has been saved over it. Export MIDI to keep your melody.',
   'recovery-failed': 'Not saved: an earlier melody on this device could not be opened, and a safe copy of it could not be made, so it has been left exactly as it was. Nothing new is saved. Export MIDI to keep your melody.',
 }
 
@@ -157,6 +164,10 @@ export function createMelodyStore({ backend = deviceBackend, now = () => new Dat
   let locked = false // D1-R45: unreadable data kept; nothing is written to the main key
   let loaded = false
   let lastSaved = null
+  // Version 1 data loaded and not yet copied: its raw text. Cleared once a
+  // verified recovery copy exists (migrationCopyKey).
+  let migrationPending = null
+  let migrationCopyKey = null
   const persistence = () => (backend.persistence ? backend.persistence() : backend.available() ? 'device' : 'none')
 
   // Copies `raw` to a fresh recovery key and verifies it. Returns the key or null.
@@ -198,6 +209,7 @@ export function createMelodyStore({ backend = deviceBackend, now = () => new Dat
     const parsed = parseStored(got.value)
     if (parsed.ok) {
       lastSaved = got.value
+      if (parsed.version < VERSION) migrationPending = got.value
       current = status('saved')
       return { composition: parsed.composition, status: current, notice: null }
     }
@@ -224,6 +236,13 @@ export function createMelodyStore({ backend = deviceBackend, now = () => new Dat
     const raw = serialise(composition)
     if (raw === lastSaved && current.state === 'saved') return current
     current = status('saving')
+    // First write over version 1 data: keep a verified copy of it first.
+    if (migrationPending !== null) {
+      const key = keepRecoveryCopy(migrationPending)
+      if (!key) return (current = status('not-saved', 'migration-copy-failed'))
+      migrationCopyKey = key
+      migrationPending = null
+    }
     const w = backend.write(MAIN_KEY, raw)
     if (!w.ok) return (current = status('not-saved', w.reason === 'quota' ? 'quota' : w.reason === 'unavailable' ? 'unavailable' : 'failed'))
     const back = backend.read(MAIN_KEY)
@@ -237,5 +256,7 @@ export function createMelodyStore({ backend = deviceBackend, now = () => new Dat
     save,
     get status() { return current },
     get locked() { return locked },
+    // The verified recovery key holding the version 1 data, once copied.
+    get migrationCopyKey() { return migrationCopyKey },
   }
 }

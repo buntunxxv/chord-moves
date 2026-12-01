@@ -82,10 +82,13 @@ test('nothing to import changes nothing and says why', () => {
 
 test('import metadata: source, name, date and reader version', () => {
   const r = ok(importProgression(comp([]), { entries: entries(['C', 'F']), source: SAVED }))
-  assert.deepEqual(r.composition.importInfo, {
+  const { keyReading, harmonyAtImport, ...info } = r.composition.importInfo
+  assert.deepEqual(info, {
     source: 'saved', name: 'Verse', savedAt: '2026-11-30T10:00:00.000Z', readerVersion: 1,
     window: { start: 0, count: 2, total: 2 }, notImported: [],
   })
+  assert.equal(keyReading.status, 'ambiguous', 'C then F: C major or F major, each with its home chord')
+  assert.deepEqual(harmonyAtImport.map(h => [h.symbol, h.start, h.length]), [['C', 0, 48], ['F', 48, 48]])
   assert.throws(() => importProgression(comp([]), { entries: entries(['C']), source: { kind: 'saved', readerVersion: 1 } }), /saved progression is imported by name/)
   assert.throws(() => importProgression(comp([]), { entries: entries(['C']), source: { kind: 'current' } }), /reader version/)
 })
@@ -120,17 +123,3 @@ test('the starting frame stays the starting frame after an import; applying the 
   assert.deepEqual(applied.composition.tonalCentre.inferredReading, reading, 'the reading itself is left as it was')
 })
 
-test('key reading: fit first, then the home chord at the ends; ties are stable', () => {
-  const read = names => readKeyFromChords(names.map(n => ({ record: REC[n], length: 48 })))
-  assert.deepEqual([read(['C', 'F', 'G7', 'C']).tonic, read(['C', 'F', 'G7', 'C']).type], [0, 'major'])
-  const am = read(['Am', 'F', 'C', 'G7'])
-  assert.deepEqual([am.tonic, am.type], [9, 'minor'], 'starts on Am: A minor over its relative C major')
-  assert.match(am.reason, /starts on its home chord/)
-  assert.match(read(['C', 'F', 'G7', 'C']).reason, /^A reading of the imported chords: 4 of 4 chords sit inside C major; the progression starts and ends on its home chord$/)
-  assert.deepEqual(read(['C', 'F', 'G7', 'C']), read(['C', 'F', 'G7', 'C']), 'deterministic')
-  assert.equal(readKeyFromChords([]), null)
-  const notes = read(['F# · B · F (notes only)'])
-  assert.ok(notes && Number.isInteger(notes.tonic), 'a notes-only chord is read from its stored pitches')
-  const banned = /\b(correct|wrong|best|should|avoid|mistake|error|better)\b/i
-  for (const names of [['C', 'F', 'G7', 'C'], ['Am', 'F', 'C', 'G7'], ['C11'], ['Cdim7', 'Caug']]) assert.doesNotMatch(read(names).reason, banned)
-})

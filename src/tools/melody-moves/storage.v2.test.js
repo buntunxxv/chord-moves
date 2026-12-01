@@ -25,7 +25,7 @@ function fakeBackend(seed = {}, faults = {}) {
       writes.push(key)
       if (faults.quota?.(key)) return { ok: false, reason: 'quota' }
       if (faults.writeFails?.(key)) return { ok: false, reason: 'failed' }
-      data.set(key, String(value))
+      data.set(key, faults.storeAs ? faults.storeAs(key, String(value)) : String(value))
       return { ok: true }
     },
   }
@@ -105,6 +105,118 @@ test('migration: the version 1 copy stays until a verified version 2 save replac
   assert.equal(store.save(c).state, 'saved')
   assert.equal(JSON.parse(backend.data.get(MAIN_KEY)).version, 2)
   assert.deepEqual(createMelodyStore({ backend, now: fixedNow }).load().composition, c)
+})
+
+// ---------- migration protection (review correction, 1 Dec 2026) ----------
+// Before the first version 2 write replaces version 1 data, a verified
+// recovery copy of the version 1 data must exist; without one, nothing is
+// written over it.
+
+const recoveryKeys = backend => [...backend.data.keys()].filter(k => k.startsWith(RECOVERY_PREFIX))
+function populatedV1() {
+  const old = createComposition({ notes: [{ id: 1, pitch: 62, start: 6, length: 12 }, { id: 4, pitch: 69, start: 36, length: 3 }], nextId: 5, loopBars: 2 })
+  return setFeel(setTempo(setHome(old, { tonic: 9, type: 'minor-pentatonic' }).composition, 72).composition, 'swung-semiquavers').composition
+}
+const edit = c => setTempo(c, 96).composition
+
+test('migration protection: the version 1 data is copied and verified before the first version 2 write', () => {
+  const authored = populatedV1()
+  const raw = version1(authored)
+  const backend = fakeBackend({ [MAIN_KEY]: raw })
+  const store = createMelodyStore({ backend, now: fixedNow })
+  const c = store.load().composition
+  assert.equal(store.save(edit(c)).state, 'saved')
+  const copies = recoveryKeys(backend)
+  assert.equal(copies.length, 1)
+  assert.equal(store.migrationCopyKey, copies[0])
+  assert.ok(backend.writes.indexOf(copies[0]) < backend.writes.indexOf(MAIN_KEY), 'the copy is written before the main key')
+  assert.equal(backend.data.get(copies[0]), raw, 'the copy is the version 1 data, byte for byte')
+  // Only once: later autosaves make no further copies.
+  store.save(setTempo(c, 100).composition)
+  store.save(setTempo(c, 104).composition)
+  assert.equal(recoveryKeys(backend).length, 1)
+})
+
+test('migration protection: a write that succeeds but reads back differently leaves the version 1 melody recoverable, also after a restart', () => {
+  const authored = populatedV1()
+  const raw = version1(authored)
+  // The main key's write "succeeds" but what is kept is cut short.
+  const backend = fakeBackend({ [MAIN_KEY]: raw }, { storeAs: (k, v) => (k === MAIN_KEY && v.includes('"version":2') ? v.slice(0, -12) : v) })
+  const store = createMelodyStore({ backend, now: fixedNow })
+  const c = store.load().composition
+  const st = store.save(edit(c))
+  assert.equal(st.state, 'not-saved')
+  assert.equal(st.reason, 'verify')
+  const copyKey = store.migrationCopyKey
+  assert.equal(backend.data.get(copyKey), raw)
+  const restored = parseStored(backend.data.get(copyKey))
+  assert.equal(restored.ok, true)
+  assert.deepEqual(restored.composition, authored, 'frame, intended centre, tempo, feel and notes all recoverable')
+
+  // Restart: the damaged main key goes to its own recovery copy; the version 1 copy is untouched.
+  const later = createMelodyStore({ backend, now: () => new Date('2026-12-01T11:00:00.000Z') })
+  const loaded = later.load()
+  assert.equal(loaded.notice.kind, 'recovered')
+  assert.equal(backend.data.get(copyKey), raw, 'the version 1 copy survives the restart unchanged')
+  assert.deepEqual(parseStored(backend.data.get(copyKey)).composition, authored)
+  assert.equal(recoveryKeys(backend).length, 2)
+})
+
+test('migration protection: a write that succeeds but cannot be read back leaves the version 1 melody recoverable', () => {
+  const authored = populatedV1()
+  const raw = version1(authored)
+  let wrote = false
+  const backend = fakeBackend({ [MAIN_KEY]: raw }, { readThrows: k => k === MAIN_KEY && wrote })
+  const realWrite = backend.write.bind(backend)
+  backend.write = (k, v) => { const r = realWrite(k, v); if (k === MAIN_KEY) wrote = true; return r }
+  const store = createMelodyStore({ backend, now: fixedNow })
+  const c = store.load().composition
+  assert.equal(store.save(edit(c)).reason, 'verify')
+  assert.deepEqual(parseStored(backend.data.get(store.migrationCopyKey)).composition, authored)
+  // After a restart where the main key is readable again, the copy is still there.
+  wrote = false
+  createMelodyStore({ backend, now: fixedNow }).load()
+  assert.equal(backend.data.get(store.migrationCopyKey), raw)
+})
+
+test('migration protection: if the copy cannot be made or verified, the version 1 data is never overwritten', () => {
+  const authored = populatedV1()
+  const raw = version1(authored)
+  const cases = {
+    'the copy cannot be written': { writeFails: k => k.startsWith(RECOVERY_PREFIX) },
+    'no room for the copy': { quota: k => k.startsWith(RECOVERY_PREFIX) },
+    'the copy reads back differently': { readBack: (k, v) => (k.startsWith(RECOVERY_PREFIX) ? v.replace('72', '73') : v) },
+    'the recovery key cannot be read': { readThrows: k => k.startsWith(RECOVERY_PREFIX) },
+  }
+  for (const [name, faults] of Object.entries(cases)) {
+    const backend = fakeBackend({ [MAIN_KEY]: raw }, faults)
+    const store = createMelodyStore({ backend, now: fixedNow })
+    const c = store.load().composition
+    const st = store.save(edit(c))
+    assert.equal(st.state, 'not-saved', name)
+    assert.equal(st.reason, 'migration-copy-failed', name)
+    assert.equal(st.offerMidiExport, true)
+    assert.match(st.message, /nothing has been saved over it/)
+    assert.ok(!backend.writes.includes(MAIN_KEY), `${name}: the main key is not written`)
+    assert.equal(backend.data.get(MAIN_KEY), raw, `${name}: version 1 data exactly as it was`)
+    // A later save tries the copy again and still never writes without one.
+    store.save(setTempo(c, 100).composition)
+    assert.equal(backend.data.get(MAIN_KEY), raw)
+    // Restart: the version 1 melody still loads.
+    assert.deepEqual(createMelodyStore({ backend, now: fixedNow }).load().composition, authored, name)
+  }
+})
+
+test('migration protection applies only to version 1 data: ordinary version 2 saves make no copy', () => {
+  const backend = fakeBackend()
+  const store = createMelodyStore({ backend, now: fixedNow })
+  store.load()
+  store.save(withHarmony())
+  const again = createMelodyStore({ backend, now: fixedNow })
+  const c = again.load().composition
+  again.save(edit(c))
+  assert.deepEqual(recoveryKeys(backend), [])
+  assert.equal(again.migrationCopyKey, null)
 })
 
 test('migration: a version 1 file carrying harmony written by the M2 PR 2 code reads it as empty (version 1 has no harmony)', () => {
