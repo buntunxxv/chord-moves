@@ -120,6 +120,13 @@ export function reflect(result) {
   return 'That sat on the grid. What did you listen for?'
 }
 
+// The bar the shared success mark ("That's it") is shown for: every note
+// caught, nothing extra, and no lean or spread to listen for -- exactly the
+// bar reflect() answers with "That sat on the grid."
+export function isOnTheGrid(result) {
+  return !result.allRest && reflect(result) === 'That sat on the grid. What did you listen for?'
+}
+
 export function formatOffsetMs(offset) {
   const ms = Math.round(offset * 1000)
   if (ms === 0) return 'on time'

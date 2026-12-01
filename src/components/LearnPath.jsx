@@ -8,6 +8,7 @@ import {
   markLearnChallengeComplete,
   readLearnCompletions,
 } from '../utils/learnProgress'
+import { SuccessMark } from '../shared/feedback/SuccessMark'
 import './LearnPath.css'
 import { formatChordName } from '../utils/formatChordName'
 import { safeStorage } from '../utils/safeStorage'
@@ -244,13 +245,15 @@ export default function LearnPath({ onBackToBuild }) {
                 </div>
 
                 {currentGuess && (
-                  <div className={`learn-path__feedback ${currentGuess.correct ? 'learn-path__feedback--correct' : 'learn-path__feedback--miss'}`} role="status">
-                    <p>
-                      You picked <strong>{formatChordName(currentGuess.picked.symbol)}</strong>
-                      {currentGuess.correct
-                        ? ' — matches the pattern!'
-                        : ` — the pattern's next chord is ${currentGuess.actual ? formatChordName(currentGuess.actual.symbol) : '—'}`}
-                    </p>
+                  <div className={`learn-path__feedback ${currentGuess.correct ? 'learn-path__feedback--correct' : 'learn-path__feedback--miss'}`} role={currentGuess.correct ? undefined : 'status'}>
+                    {currentGuess.correct ? (
+                      <SuccessMark size="inline" detail={`${formatChordName(currentGuess.picked.symbol)} is the pattern's next chord.`} />
+                    ) : (
+                      <p>
+                        You picked <strong>{formatChordName(currentGuess.picked.symbol)}</strong>
+                        {` — the pattern's next chord is ${currentGuess.actual ? formatChordName(currentGuess.actual.symbol) : '—'}`}
+                      </p>
+                    )}
                     <button type="button" className="learn-path__next-btn" onClick={goNext}>
                       {stepIndex + 1 < activeChallenge.romanNumerals.length ? 'Next chord →' : 'See full pattern →'}
                     </button>
@@ -268,14 +271,14 @@ export default function LearnPath({ onBackToBuild }) {
                     </li>
                   ))}
                 </ol>
-                <div className={`learn-path__completion-result ${challengePassed ? 'learn-path__completion-result--passed' : 'learn-path__completion-result--retry'}`} role="status">
-                  <strong>{challengePassed ? '✓ Challenge complete' : 'Not complete yet'}</strong>
-                  <p>
-                    {challengePassed
-                      ? `You identified every chord correctly in ${selectedKey} major.`
-                      : 'One or more chords were missed. Repeat the challenge and identify every step correctly to complete it.'}
-                  </p>
-                </div>
+                {challengePassed ? (
+                  <SuccessMark className="learn-path__success" detail={`Challenge complete: you identified every chord in ${selectedKey} major.`} />
+                ) : (
+                  <div className="learn-path__completion-result learn-path__completion-result--retry" role="status">
+                    <strong>Not complete yet</strong>
+                    <p>One or more chords were missed. Repeat the challenge and identify every step correctly to complete it.</p>
+                  </div>
+                )}
                 <div className="learn-path__why">
                   <h3>Why this works</h3>
                   <p>{activeChallenge.why}</p>

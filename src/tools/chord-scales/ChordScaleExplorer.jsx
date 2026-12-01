@@ -9,6 +9,7 @@ import {
   getCompatibleScales,
   pitchesFromIntervals,
 } from './compatibility'
+import { SuccessMark } from '../../shared/feedback/SuccessMark'
 import './ChordScaleExplorer.css'
 
 const LESSON_ANSWERS = [
@@ -135,14 +136,14 @@ export default function ChordScaleExplorer() {
                 </button>
               ))}
             </div>
-            {lessonAnswer && (
-              <div className={`chord-scales__lesson-feedback ${lessonAnswer.correct ? 'chord-scales__lesson-feedback--correct' : ''}`} role="status">
-                <strong>{lessonAnswer.correct ? 'Exactly.' : 'Not quite.'}</strong>{' '}
-                {lessonAnswer.correct
-                  ? 'C, E and G are all inside the C major scale, so the scale supports the chord.'
-                  : 'C major is built from C, E and G. Look for those three highlighted notes above.'}
+            {lessonAnswer && (lessonAnswer.correct ? (
+              <SuccessMark size="inline" className="chord-scales__lesson-success" detail="C, E and G are all inside the C major scale, so the scale supports the chord." />
+            ) : (
+              <div className="chord-scales__lesson-feedback" role="status">
+                <strong>Not quite.</strong>{' '}
+                C major is built from C, E and G. Look for those three highlighted notes above.
               </div>
-            )}
+            ))}
           </div>
 
           <div className="chord-scales__lesson-footer">
