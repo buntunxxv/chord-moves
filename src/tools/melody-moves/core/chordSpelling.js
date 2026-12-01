@@ -8,9 +8,7 @@
 // Chord Moves gave it. Pitches never change, only names (L3: same pitch,
 // different name). Melody names keep the frame's spelling (pitch.js, still
 // the temporary sharp names until M3).
-import { parseSpelledName, pcOfName } from './chordFacts.js'
-
-const LETTER_PC = Object.freeze({ C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 })
+import { LETTER_PC, parseSpelledName, pcOfName } from './spelledNames.js'
 
 // A pitch-class name ("E#") at a MIDI pitch (77) -> "E#5". The octave follows
 // the letter, so B#3 is MIDI 60 and Cb4 is MIDI 59.

@@ -9,9 +9,12 @@
 //                 both exactly as the construction gives them (Tonal, via the
 //                 generated catalogue or the reader)
 //   stored        in the pitches Chord Moves stored
-//   sounding      in the sounding voicing, for a free and a Pro user
-//                 (an unrepresentable voicing still lists its pitch classes:
-//                 the names Chord Moves produced keep their letters)
+//   sounding      in the voicing Chord Moves computes, for a free and a Pro
+//                 user (an unrepresentable voicing still lists its pitch
+//                 classes: the names Chord Moves produced keep their letters)
+//   played        in what can actually be played: the same as sounding for a
+//                 voicing MIDI can represent, and nothing for one it cannot
+//                 (M2 PR 1: it cannot be played or exported as it is)
 //   isBass        equal to the chord's bass: the slash bass where there is
 //                 one, otherwise the lowest stored pitch (Chord Moves stores
 //                 the bass first)
@@ -19,27 +22,14 @@
 //                 another note below the bass)
 // plus semitones above the root where the root is known.
 //
+// The record must have passed checkChordRecord (harmony.js), which rejects
+// malformed data; for a record that passed, nothing here can throw.
 // Pure and platform-independent (AC-33): pitch classes are read from spelled
-// names by letter and accidentals, with no library.
+// names by letter and accidentals (spelledNames.js), with no library.
 
-const LETTER_PC = Object.freeze({ C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 })
+import { pcOfName, pitchOfName } from './spelledNames.js'
 
-// "Bb3" -> { letter: 'B', alter: -1, octave: 3 }; "E#" -> octave null.
-// Accidentals: # or ♯ (+1), x or 𝄪 (+2), b or ♭ (-1), 𝄫 (-2), in any count.
-export function parseSpelledName(name) {
-  const m = /^([A-Ga-g])((?:#|♯|x|𝄪|b|♭|𝄫)*)(-?\d+)?$/u.exec(String(name).trim())
-  if (!m) return null
-  const letter = m[1].toUpperCase()
-  let alter = 0
-  for (const ch of m[2]) alter += ch === '#' || ch === '♯' ? 1 : ch === 'x' || ch === '𝄪' ? 2 : ch === 'b' || ch === '♭' ? -1 : ch === '𝄫' ? -2 : 0
-  return { letter, alter, octave: m[3] === undefined ? null : Number(m[3]) }
-}
-
-export function pcOfName(name) {
-  const p = parseSpelledName(name)
-  if (!p) return null
-  return (((LETTER_PC[p.letter] + p.alter) % 12) + 12) % 12
-}
+export { parseSpelledName, pcOfName } from './spelledNames.js'
 
 const pcOfMidi = m => ((m % 12) + 12) % 12
 
@@ -52,8 +42,7 @@ function layerPcs(layer) {
 function lowestPc(layer) {
   let best = null
   layer.notes.forEach((name, i) => {
-    const p = parseSpelledName(name)
-    const height = Number.isInteger(layer.midi[i]) ? layer.midi[i] : (p.octave + 1) * 12 + LETTER_PC[p.letter] + p.alter
+    const height = Number.isInteger(layer.midi[i]) ? layer.midi[i] : pitchOfName(name)
     if (best === null || height < best.height) best = { height, pc: pcOfName(name) }
   })
   return best?.pc ?? null
@@ -66,6 +55,10 @@ export function chordFacts(record) {
   const stored = new Set(record.stored.midi.map(pcOfMidi))
   const free = new Set(layerPcs(record.sounding.free))
   const pro = new Set(layerPcs(record.sounding.pro))
+  // What can actually be played: nothing, for a voicing that computed a pitch
+  // MIDI cannot represent (it cannot be played or exported as it is).
+  const playedFree = record.sounding.free.representable ? free : new Set()
+  const playedPro = record.sounding.pro.representable ? pro : new Set()
   const bassPc = record.identity.bass ? record.identity.bass.pc : pcOfMidi(Math.min(...record.stored.midi))
   const lowest = { free: lowestPc(record.sounding.free), pro: lowestPc(record.sounding.pro) }
   const pitchClasses = Array.from({ length: 12 }, (_, pc) => ({
@@ -76,6 +69,7 @@ export function chordFacts(record) {
     semitonesAboveRoot: k.known ? (pc - k.rootPc + 12) % 12 : null,
     stored: stored.has(pc),
     sounding: { free: free.has(pc), pro: pro.has(pc) },
+    played: { free: playedFree.has(pc), pro: playedPro.has(pc) },
     isBass: pc === bassPc,
     isLowest: { free: pc === lowest.free, pro: pc === lowest.pro },
   }))
