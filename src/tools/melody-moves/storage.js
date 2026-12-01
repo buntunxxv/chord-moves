@@ -24,15 +24,32 @@
 //     exactly as it is, nothing is written to the main key for the rest of the
 //     session, and the status says not saved with the reason (D1-R45).
 //
+// Version 2 (M2 PR 3, Decision F) adds the harmony (each chord's four-layer
+// record, as the shared reader produced it), the import information and the
+// inferred reading. Every restored chord record is checked for shape and
+// musical consistency (checkChordRecord, through the core invariant): one bad
+// chord sends the whole stored melody to recovery, never a partial load.
+// Version 1 data still loads, as a version 2 composition with empty harmony.
+// Migration protection (review correction, 1 Dec 2026): before the first
+// version 2 write replaces it, the version 1 data is copied to a new
+// recovery key and the copy is read back and verified. If that copy cannot
+// be made and verified, the main key is not written at all, and the status
+// says not saved with the reason. So a version 2 write that then fails to
+// read back can never lose the version 1 melody: it stays recoverable from
+// its verified copy, including after the store restarts. This happens once
+// per load of version 1 data, not on ordinary autosaves. Newer or unknown
+// versions go to recovery.
+//
 // The backend is injectable so the failure cases are tested in plain Node.
 import { readChecked, storageBacking, writeChecked } from '../../utils/safeStorage.js'
-import { checkInvariant, createComposition } from './core/index.js'
+import { checkImportInfo, checkInvariant, createComposition, isValidReading } from './core/index.js'
 
 export const STORAGE_PREFIX = 'kyndaTools.melodyMoves.'
 export const MAIN_KEY = STORAGE_PREFIX + 'melody'
 export const RECOVERY_PREFIX = STORAGE_PREFIX + 'recovery.'
 export const FORMAT = 'kynda-melody-moves'
-export const VERSION = 1
+export const VERSION = 2
+export const READABLE_VERSIONS = Object.freeze([1, 2])
 
 // persistence(): 'device' (localStorage), 'temporary' (the demo sandbox:
 // lasts only for the visit) or 'none' (blocked).
@@ -53,6 +70,7 @@ const MESSAGES = {
   quota: 'Not saved: this device has no room left for Melody Moves. Export MIDI to keep your melody.',
   failed: 'Not saved: the last save did not reach this device. Export MIDI to keep your melody.',
   verify: 'Not saved: the saved copy did not read back the same. Export MIDI to keep your melody.',
+  'migration-copy-failed': 'Not saved: before saving in the new format, Melody Moves could not keep a safe copy of the melody already on this device, so nothing has been saved over it. Export MIDI to keep your melody.',
   'recovery-failed': 'Not saved: an earlier melody on this device could not be opened, and a safe copy of it could not be made, so it has been left exactly as it was. Nothing new is saved. Export MIDI to keep your melody.',
 }
 
@@ -71,8 +89,10 @@ const isInt = x => Number.isInteger(x)
 const isPc = x => x === null || (isInt(x) && x >= 0 && x < 12)
 
 // Rebuilds a composition from untrusted data, keeping only known fields, or
-// returns null if anything is the wrong shape or the invariant fails.
-export function restoreComposition(data) {
+// returns null if anything is the wrong shape or the invariant fails (which
+// includes every chord record's check). `version` is the stored version:
+// version 1 has no harmony, import information or inferred reading.
+export function restoreComposition(data, version = VERSION) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null
   const { notes, loopBars, tempo, feel, tonalCentre, nextId } = data
   if (!Array.isArray(notes) || !isInt(loopBars) || !isInt(tempo) || typeof feel !== 'string' || !isInt(nextId)) return null
@@ -85,6 +105,26 @@ export function restoreComposition(data) {
     if (!n || typeof n !== 'object' || ![n.id, n.pitch, n.start, n.length].every(isInt)) return null
     clean.push({ id: n.id, pitch: n.pitch, start: n.start, length: n.length })
   }
+  // Version 2 fields; version 1 data has none of them (migrated empty).
+  let harmony = []
+  let nextChordId = 1
+  let importInfo = null
+  let inferredReading = null
+  if (version >= 2) {
+    if (!Array.isArray(data.harmony) || !isInt(data.nextChordId)) return null
+    for (const ch of data.harmony) {
+      if (!ch || typeof ch !== 'object' || ![ch.id, ch.start, ch.length].every(isInt) || !ch.chord || typeof ch.chord !== 'object') return null
+      harmony.push({ id: ch.id, start: ch.start, length: ch.length, chord: ch.chord })
+    }
+    nextChordId = data.nextChordId
+    importInfo = data.importInfo ?? null
+    if (checkImportInfo(importInfo).length) return null
+    inferredReading = tonalCentre.inferredReading ?? null
+    if (inferredReading !== null) {
+      if (!isValidReading(inferredReading)) return null
+      inferredReading = { tonic: inferredReading.tonic, type: inferredReading.type, reason: inferredReading.reason, source: inferredReading.source }
+    }
+  }
   const composition = createComposition({
     notes: clean,
     loopBars,
@@ -95,23 +135,28 @@ export function restoreComposition(data) {
       frame: { tonic: f.tonic, type: f.type, source: f.source },
       intendedCentre: tonalCentre.intendedCentre ?? null,
       inferredCentre: tonalCentre.inferredCentre ?? null,
+      inferredReading,
     },
+    harmony,
+    nextChordId,
+    importInfo,
   })
-  // Stored notes must already be in start order; the model never reorders silently.
+  // Stored notes and chords must already be in start order; the model never reorders silently.
   if (clean.some((n, i) => i && clean[i - 1].start > n.start)) return null
+  if (harmony.some((h, i) => i && harmony[i - 1].start > h.start)) return null
   return checkInvariant(composition).length ? null : composition
 }
 
-// { ok: true, composition } or { ok: false, reason: 'corrupt' | 'newer-version' | 'unknown-version' | 'invalid' }
+// { ok: true, composition, version } or { ok: false, reason: 'corrupt' | 'newer-version' | 'unknown-version' | 'invalid' }
 export function parseStored(raw) {
   let data
   try { data = JSON.parse(raw) } catch { return { ok: false, reason: 'corrupt' } }
   if (!data || typeof data !== 'object' || data.format !== FORMAT) return { ok: false, reason: 'corrupt' }
   if (!isInt(data.version)) return { ok: false, reason: 'unknown-version' }
   if (data.version > VERSION) return { ok: false, reason: 'newer-version' }
-  if (data.version !== VERSION) return { ok: false, reason: 'unknown-version' }
-  const composition = restoreComposition(data.composition)
-  return composition ? { ok: true, composition } : { ok: false, reason: 'invalid' }
+  if (!READABLE_VERSIONS.includes(data.version)) return { ok: false, reason: 'unknown-version' }
+  const composition = restoreComposition(data.composition, data.version)
+  return composition ? { ok: true, composition, version: data.version } : { ok: false, reason: 'invalid' }
 }
 
 export function createMelodyStore({ backend = deviceBackend, now = () => new Date() } = {}) {
@@ -119,6 +164,10 @@ export function createMelodyStore({ backend = deviceBackend, now = () => new Dat
   let locked = false // D1-R45: unreadable data kept; nothing is written to the main key
   let loaded = false
   let lastSaved = null
+  // Version 1 data loaded and not yet copied: its raw text. Cleared once a
+  // verified recovery copy exists (migrationCopyKey).
+  let migrationPending = null
+  let migrationCopyKey = null
   const persistence = () => (backend.persistence ? backend.persistence() : backend.available() ? 'device' : 'none')
 
   // Copies `raw` to a fresh recovery key and verifies it. Returns the key or null.
@@ -160,6 +209,7 @@ export function createMelodyStore({ backend = deviceBackend, now = () => new Dat
     const parsed = parseStored(got.value)
     if (parsed.ok) {
       lastSaved = got.value
+      if (parsed.version < VERSION) migrationPending = got.value
       current = status('saved')
       return { composition: parsed.composition, status: current, notice: null }
     }
@@ -186,6 +236,13 @@ export function createMelodyStore({ backend = deviceBackend, now = () => new Dat
     const raw = serialise(composition)
     if (raw === lastSaved && current.state === 'saved') return current
     current = status('saving')
+    // First write over version 1 data: keep a verified copy of it first.
+    if (migrationPending !== null) {
+      const key = keepRecoveryCopy(migrationPending)
+      if (!key) return (current = status('not-saved', 'migration-copy-failed'))
+      migrationCopyKey = key
+      migrationPending = null
+    }
     const w = backend.write(MAIN_KEY, raw)
     if (!w.ok) return (current = status('not-saved', w.reason === 'quota' ? 'quota' : w.reason === 'unavailable' ? 'unavailable' : 'failed'))
     const back = backend.read(MAIN_KEY)
@@ -199,5 +256,7 @@ export function createMelodyStore({ backend = deviceBackend, now = () => new Dat
     save,
     get status() { return current },
     get locked() { return locked },
+    // The verified recovery key holding the version 1 data, once copied.
+    get migrationCopyKey() { return migrationCopyKey },
   }
 }

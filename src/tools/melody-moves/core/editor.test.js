@@ -46,6 +46,9 @@ const SCENARIOS = {
   chordLonger: () => [editor([], harmony([['C', 0, 24]])), { type: 'chordLonger', id: 1, step: 12 }],
   chordShorter: () => [editor([], harmony([['C', 0, 48]])), { type: 'chordShorter', id: 1, step: 12 }],
   clearHarmony: () => [editor([[C4, 0, 6]], harmony([['C', 0, 48], ['F', 48, 48]])), { type: 'clearHarmony' }],
+  // Import (M2 PR 3): replaces harmony, grows the loop and sets the inferred reading in one step.
+  importProgression: () => [editor([[C4, 0, 6]], { loopBars: 1, ...harmony([['Am', 0, 48]]) }, { selection: 1 }),
+    { type: 'importProgression', entries: ['C', 'F', 'G7', 'C'].map(n => ({ record: REC[n] })), source: { kind: 'current', name: null, savedAt: null, readerVersion: 1 } }],
 }
 
 test('every edit action type has an undo/redo scenario', () => {

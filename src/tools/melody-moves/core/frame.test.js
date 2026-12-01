@@ -16,7 +16,7 @@ const tcOf = s => s.composition.tonalCentre
 const STARTING_TC = createComposition().tonalCentre
 
 test('a new melody starts in C major pentatonic, source "starting", with no intended or inferred centre', () => {
-  assert.deepEqual(STARTING_TC, { frame: { tonic: 0, type: 'major-pentatonic', source: 'starting' }, intendedCentre: null, inferredCentre: null })
+  assert.deepEqual(STARTING_TC, { frame: { tonic: 0, type: 'major-pentatonic', source: 'starting' }, intendedCentre: null, inferredCentre: null, inferredReading: null })
   assert.deepEqual(STARTING_FRAME, STARTING_TC.frame)
   assert.ok(Object.isFrozen(STARTING_FRAME))
 })
@@ -57,6 +57,7 @@ test('choosing a home sets the working frame\'s home and the intended centre tog
     frame: { tonic: 7, type: 'major-pentatonic', source: 'author' },
     intendedCentre: 7,
     inferredCentre: null,
+    inferredReading: null,
   })
   assert.deepEqual(r.reports.map(x => x.message), ['Home is now G, major pentatonic'])
 })
@@ -79,7 +80,7 @@ test('choosing a home is one undoable action: undo restores frame and intended c
   const s0 = createEditor()
   const r = dispatch(s0, { type: 'setHome', pitchClass: 2, frameType: 'minor' })
   assert.equal(r.state.past.length, 1)
-  assert.deepEqual(tcOf(r.state), { frame: { tonic: 2, type: 'minor', source: 'author' }, intendedCentre: 2, inferredCentre: null })
+  assert.deepEqual(tcOf(r.state), { frame: { tonic: 2, type: 'minor', source: 'author' }, intendedCentre: 2, inferredCentre: null, inferredReading: null })
   const u = undo(r.state).state
   assert.deepEqual(snapshot(u), snapshot(s0))
   assert.deepEqual(tcOf(redo(u).state), tcOf(r.state))
@@ -95,6 +96,7 @@ test('applying a suggested centre sets the frame and intended centre in one acti
     frame: { tonic: 9, type: 'minor', source: 'author' },
     intendedCentre: 9,
     inferredCentre: 9,
+    inferredReading: null,
   })
   assert.deepEqual(checkInvariant(r.composition), [])
 })
@@ -118,13 +120,13 @@ test('applying a suggestion is one undoable action', () => {
 test('a frame-type change keeps the home and the intended centre', () => {
   const homed = setHome(createComposition(), { tonic: 7 }).composition
   const r = setFrameType(homed, 'major')
-  assert.deepEqual(r.composition.tonalCentre, { frame: { tonic: 7, type: 'major', source: 'author' }, intendedCentre: 7, inferredCentre: null })
+  assert.deepEqual(r.composition.tonalCentre, { frame: { tonic: 7, type: 'major', source: 'author' }, intendedCentre: 7, inferredCentre: null, inferredReading: null })
   assert.deepEqual(r.reports.map(x => x.message), ['Frame is now G major'])
 })
 
 test('a frame-type change with no home chosen keeps C as home and sets no intended centre', () => {
   const r = setFrameType(createComposition(), 'minor-pentatonic')
-  assert.deepEqual(r.composition.tonalCentre, { frame: { tonic: 0, type: 'minor-pentatonic', source: 'author' }, intendedCentre: null, inferredCentre: null })
+  assert.deepEqual(r.composition.tonalCentre, { frame: { tonic: 0, type: 'minor-pentatonic', source: 'author' }, intendedCentre: null, inferredCentre: null, inferredReading: null })
   assert.deepEqual(checkInvariant(r.composition), [])
 })
 

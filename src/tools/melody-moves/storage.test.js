@@ -227,8 +227,8 @@ test('restoreComposition keeps only known fields and runs the core invariant', (
 
 test('serialise / parseStored round-trip, and version rules', () => {
   const c = melody()
-  assert.deepEqual(parseStored(serialise(c)), { ok: true, composition: c })
-  assert.equal(parseStored(JSON.stringify({ format: 'kynda-melody-moves', version: 2 })).reason, 'newer-version')
+  assert.deepEqual(parseStored(serialise(c)), { ok: true, composition: c, version: 2 })
+  assert.equal(parseStored(JSON.stringify({ format: 'kynda-melody-moves', version: 3 })).reason, 'newer-version')
   assert.equal(parseStored(JSON.stringify({ format: 'kynda-melody-moves', version: 0 })).reason, 'unknown-version')
   assert.equal(parseStored('{').reason, 'corrupt')
 })
