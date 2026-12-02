@@ -141,7 +141,9 @@ export function createPlaybackEngine({
         planner.releaseVoice(v.key, now)
         continue
       }
-      const newOffAbs = v.onAbs + h.length
+      // A chord struck part-way through (playback started inside it) ends
+      // where the chord itself ends: measured from its real start.
+      const newOffAbs = v.onAbs - (v.offset ?? 0) + h.length
       const newOffTime = planner.timeOf(newOffAbs)
       if (!v.offCommitted) {
         if (newOffTime <= now) {
