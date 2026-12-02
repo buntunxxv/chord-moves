@@ -10,7 +10,8 @@
 //     the reason, because playback and MIDI export both leave them out
 //     (skippedChords);
 //   - a chord already sounding at the bar playback starts from is named: it
-//     is heard from its own start on the next pass, as a melody note is
+//     is struck there and held to its own end (founder decision 2 Dec 2026),
+//     while a melody note held over that bar waits for the loop, as in M1
 //     (sustainedAtStart);
 //   - pitches the melody and a chord sound at the same time (sharedPitches);
 //   - neighbouring chords that release and strike the same pitch on the
@@ -72,14 +73,14 @@ export function skippedChords(c, { proVoicing = false } = {}) {
 }
 
 // A chord that starts before the bar playback starts from and is still
-// sounding there. Playback books a chord at its start, as it does a note, so
-// on the first pass it is not heard until the loop comes round.
+// sounding there. Playback strikes it at the starting bar and releases it at
+// the chord's own end (playback/planner.js); the chord itself is unchanged.
 export function sustainedAtStart(c, fromBar) {
   const t = Math.min(Math.max(0, fromBar), c.loopBars - 1) * TICKS_PER_BAR
   return (c.harmony ?? []).filter(h => h.start < t && chordEnd(h) > t).map(h => ({
     id: h.id,
     symbol: h.chord.identity.symbol,
-    message: `Playing from bar ${t / TICKS_PER_BAR + 1}: ${h.chord.identity.symbol} started in bar ${Math.floor(h.start / TICKS_PER_BAR) + 1}, so it is first heard when the loop comes round`,
+    message: `Playing from bar ${t / TICKS_PER_BAR + 1}: ${h.chord.identity.symbol} (from bar ${Math.floor(h.start / TICKS_PER_BAR) + 1}) is struck at the start of bar ${t / TICKS_PER_BAR + 1} and held until its end at ${whereIs(chordEnd(h))}. A melody note held over this bar is heard from the next pass`,
   }))
 }
 

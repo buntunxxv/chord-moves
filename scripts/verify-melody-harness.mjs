@@ -493,7 +493,7 @@ try {
     const geo2 = await geometry(page)
     await page.mouse.click(geo2.left + (48 * geo2.col) / geo2.step + 3, ruler2.y + ruler2.height / 2)
     const sus = await page.textContent('[data-testid="chord-sustained"]').catch(() => '')
-    check('Playing from a bar inside a sustained chord names that chord', sus.startsWith('Playing from bar 2: C started in bar 1'), `${sus} | chords ${JSON.stringify((await chords()).map(c => c.text))} | cursor ${await page.getAttribute('[data-testid="cursor"]', 'data-tick')}`)
+    check('Playing from a bar inside a sustained chord says it is struck there and held to its end', sus.startsWith('Playing from bar 2: C (from bar 1) is struck at the start of bar 2 and held until its end at bar 3 beat 1'), `${sus} | chords ${JSON.stringify((await chords()).map(c => c.text))} | cursor ${await page.getAttribute('[data-testid="cursor"]', 'data-tick')}`)
     // A melody pitch the chord also sounds.
     await page.$eval('[data-testid="grid-scroll"]', el => { el.scrollLeft = 0 })
     const ruler3 = await page.locator('[data-testid="ruler"]').boundingBox()

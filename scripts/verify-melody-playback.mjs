@@ -387,6 +387,21 @@ try {
     check('Stop mid-chord: melody and chord released at once, far faster than their own release', dropDb <= -18 && dropDb < releaseDb - 15, `${dropDb.toFixed(1)} dB at 35–85 ms after stop; an ordinary release is ${releaseDb.toFixed(1)} dB`)
     check('Stop mid-chord: silent once the shared effects tail has gone', late < 1e-4, `RMS ${late.toExponential(1)}`)
   }
+  {
+    // Starting inside a sustained chord (M2 PR 5; founder decision 2 Dec
+    // 2026): C13 Split over bars 1–2, played from bar 2 with the click off.
+    // The chord is heard at once, on time, and released at its own end; the
+    // melody note held over the same bars waits for the loop (M1 behaviour).
+    const h = [{ id: 1, start: 0, length: 96, chord: REC['C13 Split'] }]
+    const c = comp([{ pitch: 84, start: 0, length: 96 }], { loopBars: 4, tempo: 120, harmony: h, nextChordId: 2 })
+    const [r] = await runAll([{ composition: c, duration: T0 + 48 * spt(120) + 1.2, play: { fromBar: 1, click: false, proVoicing: true }, analyse: { onsetThreshold: 0.002, onsetGap: 0.3 } }])
+    const on = r.booked.find(e => e.type === 'chordOn')
+    const off = r.booked.find(e => e.type === 'chordOff')
+    const heard = r.analysis.onsets[0]
+    const err = heard === undefined ? NaN : (heard - T0) * 1000
+    check('Starting inside a sustained chord: it is struck at the start position and heard on time', on && Math.abs(on.time - T0) < 1e-9 && on.pitches.join() === REC['C13 Split'].sounding.pro.midi.join() && Math.abs(err) <= TOL_MS, `booked ${on ? ms(on.time - T0) : 'none'} ms, heard ${Number.isFinite(err) ? err.toFixed(3) : 'never'} ms from the start`)
+    check('…released at the chord\'s own end; the held melody note waits for the loop', off && Math.abs(off.time - (T0 + 48 * spt(120))) < 1e-9 && !r.booked.some(e => e.type === 'on' && e.time < T0 + 48 * spt(120)), `release at ${off ? ms(off.time - T0) : 'none'} ms`)
+  }
 
 
   {

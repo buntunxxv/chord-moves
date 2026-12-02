@@ -53,7 +53,7 @@ test('PR 4 carry-forward: playback from a bar inside a sustained chord names tha
   assert.deepEqual(sustainedAtStart(c, 0), [])
   const s = sustainedAtStart(c, 1)
   assert.equal(s.length, 1)
-  assert.equal(s[0].message, 'Playing from bar 2: C started in bar 1, so it is first heard when the loop comes round')
+  assert.equal(s[0].message, 'Playing from bar 2: C (from bar 1) is struck at the start of bar 2 and held until its end at bar 3 beat 1. A melody note held over this bar is heard from the next pass')
   assert.deepEqual(sustainedAtStart(c, 2), [], 'a chord starting on the bar is heard at once')
 })
 
