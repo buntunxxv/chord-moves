@@ -123,7 +123,12 @@ try {
   await page.getByRole('button', { name: 'Hear my chord' }).click()
   check('Hear my chord plays the notes chosen so far', (await sounds(page)).includes('selection'))
   await build(page, { chromas: named.chromas.slice(1) })
-  check('from the name: completing the set opens Result', await page.getByRole('tab', { name: 'Result' }).getAttribute('aria-selected') === 'true')
+  // Every level finishes only on Submit: the right notes alone do not.
+  check('from the name: the right notes ask for Submit, not finish',
+    await page.getByRole('tab', { name: 'Result' }).getAttribute('aria-selected') !== 'true'
+    && (await page.locator('.cd-feedback').innerText()).includes('All the notes are there. Submit when you’re ready.'))
+  await page.getByRole('button', { name: 'Submit' }).click()
+  check('from the name: Submit opens Result', await page.getByRole('tab', { name: 'Result' }).getAttribute('aria-selected') === 'true')
   const result1 = await page.locator('.cd-result').innerText()
   check('Result shows the name, notes and a reflection',
     result1.includes(named.name) && result1.includes(spelledNotes(named)) && result1.includes('Which note makes it minor?'), result1)
@@ -177,7 +182,13 @@ try {
   const mid = await exposed(page)
   check('from the sound: still concealed after a wrong note and replays', leaks(mid, heard).length === 0, leaks(mid, heard).join(', '))
   await page.locator('.cd-key[data-chroma="2"]').click()
-  await build(page, heard)
+  await build(page, heard.chromas.length ? { chromas: heard.chromas.slice(0, -1) } : heard)
+  await page.getByRole('button', { name: 'Submit' }).click()
+  check('Level 1–2: an incomplete Submit says what is missing and stays open',
+    await page.getByRole('tab', { name: 'Result' }).getAttribute('aria-selected') !== 'true'
+    && /your last submit/i.test(await page.locator('.cd-feedback').innerText()), await page.locator('.cd-feedback').innerText())
+  await page.locator(`.cd-key[data-chroma="${heard.chromas.at(-1)}"]`).click()
+  await page.getByRole('button', { name: 'Submit' }).click()
   const result2 = await page.locator('.cd-result').innerText()
   check('from the sound: Result names the chord after it is built', result2.includes(heard.name) && result2.includes(spelledNotes(heard)), result2)
   check('from the sound: reflection includes the replay count',
@@ -200,6 +211,7 @@ try {
   await page.getByRole('button', { name: 'Reveal' }).click()
   const result3 = await page.locator('.cd-result').innerText()
   check('Reveal shows the answer, marked as revealed', result3.includes(shown.name) && result3.includes(spelledNotes(shown)) && result3.includes('Revealed'), result3)
+  check('a revealed chord gets no success mark', await page.locator('.cd-result .k-success').count() === 0)
   await keepWith(page, 'Needed to see it; B to D is the minor third')
   await page.reload({ waitUntil: 'networkidle' })
   await page.getByRole('tab', { name: 'Keep' }).click()
@@ -474,6 +486,7 @@ try {
   await ph.getByLabel('Quality', { exact: true }).selectOption('major')
   await ph.getByRole('button', { name: 'Submit' }).click()
   check('Name it: the right name opens Result', (await ph.locator('.cd-result').innerText()).includes('Named from its notes'))
+  check('a finished round shows the shared success mark', (await ph.locator('.cd-result .k-success').textContent()).includes('That’s it') && (await ph.locator('.cd-result .k-success').textContent()).includes('You named A from its notes.'))
   // Same notes, another name: Caug named Eaug counts.
   await ph.getByRole('radio', { name: 'Level 3' }).click()
   await forceRoll(ph, [0, 1 / 48 + 0.0001]) // Caug
@@ -481,7 +494,7 @@ try {
   await ph.getByLabel('Quality', { exact: true }).selectOption('aug')
   await ph.getByRole('button', { name: 'Submit' }).click()
   const same = await ph.locator('.cd-result').innerText()
-  check('Name it: Eaug for Caug counts, and says so', same.includes('Caug') && same.includes('You named it Eaug: the same notes'), same)
+  check('Name it: Eaug for Caug counts, and says so', same.includes('Caug') && same.includes('Eaug names the same notes as Caug.'), same)
   check('no page errors in Hear it and Name it', ph.errors.length === 0, ph.errors.join(' | '))
   await hn.ctx.close()
 
