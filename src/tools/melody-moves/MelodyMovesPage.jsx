@@ -22,6 +22,8 @@ import { createTransport } from './harness/transport.js'
 import { createMelodyPlayer } from './playback/audio.js'
 import { readChordMovesProVoicing } from './voicingEntitlement.js'
 import { safeStorage } from '../../utils/safeStorage.js'
+import ChordPanel from './harness/ChordPanel.jsx'
+import { soundingPitches } from './harness/chordLane.js'
 
 export const MELODY_MOVES_TITLE = 'Melody Moves (in development) — Kynda Learning'
 const TimingCheck = lazy(() => import('./harness/TimingCheck.jsx'))
@@ -81,6 +83,9 @@ function Harness() {
   const [tapStats, setTapStats] = useState(null)
   const [drag, setDrag] = useState(null) // { kind: 'move'|'end', dx }
   const [tempoText, setTempoText] = useState(String(editor.composition.tempo))
+  // Chords (M2 PR 5): on/off for playback, and the chord selected in the list.
+  const [chordsOn, setChordsOn] = useState(true)
+  const [chordSelection, setChordSelection] = useState(null)
   const [vw, setVw] = useState(() => (typeof window === 'undefined' ? 1024 : window.innerWidth))
   const touch = useMemo(() => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches, [])
   const playerRef = useRef(null)
@@ -110,6 +115,11 @@ function Harness() {
   const g = useMemo(() => gridGeometry({ gridStep: step, columnPx: colPx, rowPx, topPitch: PLAYABLE_HIGH }), [step, colPx, rowPx])
   const rows = PLAYABLE_HIGH - PLAYABLE_LOW + 1
   const frame = comp.tonalCentre.frame
+  // Which voicing chords sound with: read exactly as Chord Moves reads it,
+  // for parity only (AP 128 B); nothing is gated. Read at each render, so
+  // the page says what the next Play and export will use.
+  const proVoicing = readChordMovesProVoicing(k => safeStorage.getItem(k))
+  const selectedChordId = chordSelection !== null && core.findChord(comp, chordSelection) ? chordSelection : null
 
   // ---------- audio ----------
   // The player module is imported with the page (not on first use), so the
@@ -207,11 +217,17 @@ function Harness() {
     if (!ok && state !== 'running' && mountedRef.current) setReports([{ kind: 'boundary', message: 'Audio did not start. Tap Play again.', noteId: null }])
   }
   const play = useCallback(() => {
-    getTransport().play(editorRef.current.composition, { fromBar: core.cursorBar(editorRef.current), countIn, click }).then(reportIfSilent)
-  }, [countIn, click]) // eslint-disable-line react-hooks/exhaustive-deps
+    getTransport().play(editorRef.current.composition, { fromBar: core.cursorBar(editorRef.current), countIn, click, chords: chordsOn }).then(reportIfSilent)
+  }, [countIn, click, chordsOn]) // eslint-disable-line react-hooks/exhaustive-deps
   const togglePlay = () => (playing ? stop() : play())
 
   useEffect(() => { playerRef.current?.setClick(click) }, [click])
+  useEffect(() => { playerRef.current?.setChords(chordsOn) }, [chordsOn])
+  // A chord's sounding pitches for this user, on the preview voice.
+  const previewChord = useCallback(h => {
+    const pitches = soundingPitches(h, readChordMovesProVoicing(k => safeStorage.getItem(k)))
+    if (pitches) getPlayer().previewChord(pitches).catch(() => {})
+  }, [getPlayer])
 
   // Playhead and follow (D1-R36).
   useEffect(() => {
@@ -533,6 +549,7 @@ function Harness() {
             style={{ overflow: 'auto', maxHeight: touch ? '46vh' : '52vh', border: '1px solid currentColor', position: 'relative', display: 'flex', alignItems: 'flex-start' }}>
             <div style={{ position: 'sticky', left: 0, zIndex: 2, background: 'var(--bg)', flex: '0 0 auto' }}>
               <div style={{ height: MIN_TARGET_PX }} />
+              {comp.harmony.length > 0 && <div style={{ height: MIN_TARGET_PX, fontSize: 12, lineHeight: `${MIN_TARGET_PX}px`, position: 'sticky', top: MIN_TARGET_PX, background: 'var(--bg)', zIndex: 2 }}>Chords</div>}
               {Array.from({ length: rows }, (_, i) => {
                 const p = PLAYABLE_HIGH - i
                 return <div key={p} style={{ height: rowPx, width: 44, fontSize: 12, lineHeight: `${rowPx}px`, borderBottom: '1px solid rgba(128,128,128,.25)', fontWeight: core.inFrame(p, frame) ? 700 : 400 }}>
@@ -547,6 +564,15 @@ function Harness() {
                 ))}
                 <span data-testid="cursor" data-tick={editor.cursor} style={{ position: 'absolute', left: g.xOfTick(editor.cursor), bottom: 0, width: 0, height: 0, borderLeft: '7px solid transparent', borderRight: '7px solid transparent', borderBottom: '12px solid currentColor', transform: 'translateX(-7px)' }} />
               </div>
+              {/* Chord lane (M2 PR 5): where each chord sits, under the ruler. Display only; select in the chord list. */}
+              {comp.harmony.length > 0 && <div data-testid="chord-lane" aria-hidden="true" style={{ position: 'sticky', top: MIN_TARGET_PX, zIndex: 1, height: MIN_TARGET_PX, width: gridWidth, background: 'var(--bg)', borderBottom: '1px solid currentColor' }}>
+                {comp.harmony.map(h => (
+                  <div key={h.id} data-testid="lane-chord" data-chord-id={h.id} style={{ position: 'absolute', left: g.xOfTick(h.start) + 1, width: Math.max(4, g.xOfTick(h.length) - 3), top: 4, bottom: 4, border: `${h.id === selectedChordId ? 3 : 1}px solid currentColor`, boxSizing: 'border-box', fontSize: 12, overflow: 'hidden', whiteSpace: 'nowrap', padding: '0 3px', lineHeight: `${MIN_TARGET_PX - 10}px`, opacity: soundingPitches(h, proVoicing) ? 1 : 0.45 }}>
+                    {h.chord.identity.symbol}
+                  </div>
+                ))}
+                {playing && playhead && !playhead.countIn && <div style={{ position: 'absolute', left: g.xOfTick(playhead.loopTick), top: 0, bottom: 0, width: 2, background: 'currentColor' }} />}
+              </div>}
               <div ref={gridRef} data-testid="grid" data-col-px={colPx} data-row-px={rowPx} data-step={step} data-top-pitch={PLAYABLE_HIGH} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}
                 style={{ position: 'relative', width: gridWidth, height: gridHeight, touchAction: 'none', userSelect: 'none',
                   backgroundImage: `repeating-linear-gradient(to right, rgba(128,128,128,.25) 0 1px, transparent 1px ${colPx}px), repeating-linear-gradient(to bottom, rgba(128,128,128,.2) 0 1px, transparent 1px ${rowPx}px)` }}>
@@ -615,6 +641,9 @@ function Harness() {
         <span style={{ fontSize: 13 }}>{MIDI_EXPORT_NOTE}</span>
         <a href="?timing-check" style={{ ...btn, display: 'inline-flex', alignItems: 'center' }}>Timing check</a>
       </div>
+      <ChordPanel btn={btn} editor={editor} apply={apply} ask={ask} say={message => setReports([{ kind: 'boundary', message, noteId: null }])}
+        proVoicing={proVoicing} chordsOn={chordsOn} onChordsOn={setChordsOn} selectedId={selectedChordId} onSelect={setChordSelection}
+        previewChord={previewChord} cursorBar={core.cursorBar(editor)} />
       {tapStats && <p data-testid="tap-stats" style={{ fontSize: 13 }}>Tap timing: {tapStats.count} taps, mean {tapStats.meanMs.toFixed(1)} ms, median {tapStats.medianMs.toFixed(1)} ms, spread (sd) {tapStats.sdMs.toFixed(1)} ms, range {tapStats.minMs.toFixed(1)} to {tapStats.maxMs.toFixed(1)} ms (positive = after the grid).</p>}
       {/* Audio diagnostics (MM-03): what the audio context did, for device retests. */}
       <details data-testid="audio-diagnostics" style={{ margin: '6px 0', fontSize: 12 }}>

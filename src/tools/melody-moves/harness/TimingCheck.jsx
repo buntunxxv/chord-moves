@@ -21,7 +21,7 @@ export default function TimingCheck() {
   return (
     <section data-testid="timing-check">
       <h2 style={{ fontSize: 16 }}>Timing check (this device)</h2>
-      <p>Renders melody and click offline in this browser, at its own sample rate, and measures when each sound starts. It takes a few seconds. Reload the page before running it again.</p>
+      <p>Renders melody, chords and click offline in this browser, at its own sample rate, and measures when each sound starts. It takes a few seconds. Reload the page before running it again.</p>
       <button type="button" style={{ minWidth: 44, minHeight: 44 }} disabled={state.phase === 'running' || state.phase === 'done'} onClick={run}>
         {state.phase === 'running' ? 'Measuring…' : 'Run timing check'}
       </button>{' '}
@@ -34,6 +34,7 @@ export default function TimingCheck() {
               <tr><td>Sample rate</td><td>{r.sampleRate} Hz</td></tr>
               <tr><td>Keys chain delay, no compensation</td><td>{f(r.keysChainRawMs.minMs)} to {f(r.keysChainRawMs.maxMs)} ms (mean {f(r.keysChainRawMs.meanMs)}, {r.keysChainRawMs.n} onsets)</td></tr>
               <tr><td>Melody with the current {f(r.compensationMs)} ms compensation (measured)</td><td>{f(r.melodyCompensatedMs.minMs)} to {f(r.melodyCompensatedMs.maxMs)} ms from the grid (mean {f(r.melodyCompensatedMs.meanMs)}, worst {f(r.melodyCompensatedMs.worstMs)}, {r.melodyCompensatedMs.n} onsets)</td></tr>
+              <tr><td>Chords with the same compensation (measured)</td><td>{r.chordCompensatedMs ? <>{f(r.chordCompensatedMs.minMs)} to {f(r.chordCompensatedMs.maxMs)} ms from the grid (mean {f(r.chordCompensatedMs.meanMs)}, worst {f(r.chordCompensatedMs.worstMs)}, {r.chordCompensatedMs.n} chords of {r.chordCompensatedMs.notesPerChord.join(', ')} notes)</> : 'not measured'}</td></tr>
               <tr><td>Click onset</td><td>worst {f(r.clickMs.worstMs)} ms ({r.clickMs.n} clicks)</td></tr>
               <tr><td>All onsets found</td><td>{r.complete ? 'yes' : 'no'}</td></tr>
             </tbody>

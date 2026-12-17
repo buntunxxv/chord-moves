@@ -39,6 +39,16 @@
 // only: AP 128 B). A voicing MIDI cannot represent is not played (its
 // record says why); it is counted in `unplayable`. Chords can be switched
 // off ("hear the loop without chords").
+//
+// Starting inside a sustained chord (M2 PR 5; founder decision 2 Dec 2026,
+// AP 134–138): when playback starts at a bar a chord is already sounding
+// across, that chord's sounding voicing is struck at the starting position
+// and released at the chord's own end, so the harmony is heard at once. The
+// event carries `offset` (ticks into the chord) so D1-R40 edits measure the
+// chord's end from its real start. Only the first pass does this; every
+// later pass strikes the chord at its own start. The composition, the
+// analysis and MIDI timing are untouched, and melody notes keep their M1
+// start behaviour (a note already sounding is heard from the next pass).
 // Each also has abs (tick), rank (order within the tick) and time (seconds).
 import { MIN_NOTE_TICKS, TICKS_PER_BAR, TICKS_PER_CROTCHET } from '../core/constants.js'
 import { findNote, loopEnd } from '../core/composition.js'
@@ -151,6 +161,16 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
         if (pitches) out.push({ kind: 'chordOn', rank: RANK.chordOn, chordId: h.id, pitches, loopStart: h.start, length: Math.min(h.length, L - h.start) })
         else unplayable.add(h.id)
       }
+      // The first pass starting inside a sustained chord: strike it here.
+      if (!h && p.index === 0 && a === p.startAbs) {
+        const held = (melody.harmony ?? []).find(x => x.start < p.loopTick && p.loopTick < Math.min(x.start + x.length, L))
+        if (held) {
+          const pitches = chordPitches(held.chord, proVoicing)
+          const end = Math.min(held.start + held.length, L)
+          if (pitches) out.push({ kind: 'chordOn', rank: RANK.chordOn, chordId: held.id, pitches, loopStart: held.start, offset: p.loopTick - held.start, length: end - p.loopTick })
+          else unplayable.add(held.id)
+        }
+      }
     }
     const n = melody.notes.find(x => x.start === p.loopTick)
     if (n && n.start < L) out.push({ kind: 'on', rank: RANK.on, noteId: n.id, pitch: n.pitch, loopStart: n.start, length: Math.min(n.length, L - n.start) })
@@ -195,7 +215,7 @@ export function createPlaybackPlanner({ composition, fromBar = 0, countIn = fals
       if (v) { v.offCommitted = true; v.offTime = e.time }
     } else if (e.kind === 'chordOn') {
       const key = ++voiceSeq
-      chordVoices.set(key, { key, chordId: e.chordId, pitches: e.pitches, loopStart: e.loopStart, onAbs: e.abs, onTime: e.time, offAbs: e.abs + e.length, offCommitted: false, offTime: null })
+      chordVoices.set(key, { key, chordId: e.chordId, pitches: e.pitches, loopStart: e.loopStart, offset: e.offset ?? 0, onAbs: e.abs, onTime: e.time, offAbs: e.abs + e.length, offCommitted: false, offTime: null })
     } else if (e.kind === 'chordOff') {
       const v = chordVoices.get(e.key)
       if (v) { v.offCommitted = true; v.offTime = e.time }

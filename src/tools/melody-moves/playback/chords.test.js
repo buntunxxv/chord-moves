@@ -345,3 +345,129 @@ test('a chord preview plays its pitches on the preview voice; Stop stops it; not
   assert.equal(heard.at(-1)[0], 'stop')
   assert.equal(await player.previewChord([]), false, 'nothing to preview')
 })
+
+// M2 PR 5 (carried from the PR 4 review): what the harness says about these
+// cases matches what playback books.
+// Starting inside a sustained chord (founder decision 2 Dec 2026, AP 134–138):
+// the chord is struck at the starting position and released at its own end.
+// C over bars 1–2 and a note held over the same bars; F in bar 3; 4-bar loop.
+const held = (extra = {}) => song({ chords: [['C', 0, 96], ['F', 96, 48]], notes: [[72, 0, 96]], loopBars: 4, tempo: 120, ...extra })
+const BAR120 = 48 * spt(120)
+const Cfree = REC.C.sounding.free.midi
+const Ffree = REC.F.sounding.free.midi
+
+test('PR 5: playback from inside a sustained chord strikes it at once and releases it at the chord\'s own end', () => {
+  const r = rig()
+  r.engine.play(held(), { fromBar: 1, click: false })
+  const pass = 3 * BAR120 // bars 2–4 in the first pass
+  const END = T0 + pass + 4 * BAR120 - 1e-6
+  r.runTo(END)
+  const ons = r.of('chordOn', END)
+  assert.deepEqual(ons.map(e => e.pitches), [Cfree, Ffree, Cfree, Ffree])
+  close(ons[0].time, T0, 'C struck at the starting position (bar 2)')
+  close(r.of('chordOff', END)[0].time, T0 + BAR120, 'released where C ends (end of bar 2)')
+  close(ons[1].time, T0 + BAR120, 'F on time at bar 3')
+  close(ons[2].time, T0 + pass, 'next pass: C at its own start, bar 1')
+  close(r.of('chordOff', END).find(e => e.time > T0 + pass)?.time, T0 + pass + 2 * BAR120, 'and for its whole length')
+  // Melody notes keep their M1 start behaviour: the held note is heard from the next pass.
+  const notes = r.of('on', END)
+  assert.equal(notes.length, 1)
+  close(notes[0].time, T0 + pass, 'held melody note waits for the loop')
+  assert.equal(r.engine.lateSkipped, 0)
+})
+
+test('PR 5: with a count-in, the held chord is struck on the downbeat after the count-in, not during it', () => {
+  const r = rig()
+  r.engine.play(held(), { fromBar: 1, countIn: true, click: true })
+  r.runTo(T0 + 2 * BAR120 + 0.01)
+  const ons = r.of('chordOn')
+  close(ons[0].time, T0 + BAR120, 'first chord after one count-in bar')
+  assert.deepEqual(ons[0].pitches, Cfree)
+  assert.ok(r.of('click').filter(e => e.time < T0 + BAR120 - 1e-9).length === 4, 'four count-in clicks first')
+})
+
+test('PR 5: starting on a chord boundary or in a gap strikes nothing extra', () => {
+  const boundary = rig()
+  boundary.engine.play(held(), { fromBar: 2, click: false })
+  boundary.runTo(T0 + BAR120 - 1e-6)
+  assert.deepEqual(boundary.of('chordOn').filter(e => e.time < T0 + BAR120 - 1e-6).map(e => e.pitches), [Ffree], 'F, at its own start')
+  const gap = rig()
+  gap.engine.play(song({ chords: [['C', 0, 48], ['F', 144, 48]], loopBars: 4, tempo: 120 }), { fromBar: 1, click: false })
+  gap.runTo(T0 + 2 * BAR120 - 1e-6)
+  assert.equal(gap.of('chordOn', T0 + 2 * BAR120 - 1e-6).length, 0, 'bars 2–3 are a gap: silence')
+  // A chord that ends exactly at the starting bar is not struck.
+  const ended = rig()
+  ended.engine.play(song({ chords: [['C', 0, 48]], loopBars: 2, tempo: 120 }), { fromBar: 1, click: false })
+  ended.runTo(T0 + BAR120 - 1e-6)
+  assert.equal(ended.of('chordOn', T0 + BAR120 - 1e-6).length, 0)
+})
+
+test('PR 5: chords off at the start, or a voicing that cannot be played, strikes nothing; chords back on returns from the next chord', () => {
+  const r = rig()
+  r.engine.play(held(), { fromBar: 1, click: false, chords: false })
+  r.runTo(T0 + 0.6 * BAR120)
+  r.engine.setChords(true)
+  r.runTo(T0 + 2 * BAR120 - 1e-6)
+  const ons = r.of('chordOn', T0 + 2 * BAR120 - 1e-6)
+  assert.deepEqual(ons.map(e => e.pitches), [Ffree], 'the held C is not revived; F plays at bar 3')
+  const low = rig()
+  low.engine.play(song({ chords: [['C low Drop-2 (unrepresentable)', 0, 96]], loopBars: 2, tempo: 120 }), { fromBar: 1, click: false, proVoicing: true })
+  low.runTo(T0 + BAR120 - 1e-6)
+  assert.equal(low.of('chordOn').length, 0)
+  assert.deepEqual(low.engine.unplayableChords, [1])
+  // Chords switched off while the held chord sounds: it is silenced at once.
+  const off = rig()
+  off.engine.play(held(), { fromBar: 1, click: false })
+  off.runTo(T0 + 0.25 * BAR120)
+  off.engine.setChords(false)
+  assert.equal(off.of('chordsSilence').length, 1)
+})
+
+test('PR 5: D1-R40 edits on a chord struck part-way through follow the chord\'s real start and end', () => {
+  const start = () => { const r = rig(); r.engine.play(held(), { fromBar: 1, click: false }); r.runTo(T0 + 0.25 * BAR120); return r }
+  // Lengthened to 3 bars: its end moves out to the end of bar 3 (it was 2 bars from bar 1).
+  const longer = start()
+  const longC = setChordLength(deleteChord(held(), 2).composition, 1, 144).composition
+  longer.engine.update(longC)
+  longer.runTo(T0 + 2 * BAR120 + 0.01)
+  close(longer.of('chordOff')[0].time, T0 + 2 * BAR120, 'released at the new end (bar 3 end)')
+  // Shortened to 1 bar: its new end (bar 2 start) has passed, so it stops at once.
+  const shorter = start()
+  shorter.engine.update(setChordLength(held(), 1, 48).composition)
+  close(shorter.of('chordOff')[0].time, shorter.now, 'stops at once')
+  // Shortened to 1½ bars: it stops at its new end, half-way through bar 2.
+  const half = start()
+  half.engine.update(setChordLength(held(), 1, 72).composition)
+  half.runTo(T0 + BAR120)
+  close(half.of('chordOff')[0].time, T0 + 0.5 * BAR120, 'new end measured from the chord\'s real start')
+  // Deleted, moved or changed: stops at once.
+  for (const [label, edit] of [
+    ['deleted', c => deleteChord(c, 1).composition],
+    ['moved', c => moveChordTo(c, 1, 12).composition],
+    ['changed', c => replaceChord(c, 1, REC.Am).composition],
+  ]) {
+    const r = start()
+    r.engine.update(edit(held()))
+    close(r.of('chordOff')[0].time, r.now, `${label}: stops at once`)
+  }
+})
+
+test('PR 5: the composition and MIDI timing are unchanged by where playback starts', () => {
+  const c = held()
+  const before = JSON.stringify(c)
+  const r = rig()
+  r.engine.play(c, { fromBar: 1, click: false })
+  r.runTo(T0 + BAR120)
+  assert.equal(JSON.stringify(c), before)
+  assert.deepEqual(c.harmony.map(h => [h.start, h.length]), [[0, 96], [96, 48]])
+})
+
+test('PR 5: neighbouring chords sharing a pitch: the release is booked before the attack on the same tick', () => {
+  const r = rig()
+  r.engine.play(song({ chords: [['C', 0, 48], ['Am', 48, 48]], loopBars: 2, tempo: 100 }), { click: false })
+  r.runTo(T0 + 2 * 48 * spt(100) - 1e-6)
+  const at = T0 + 48 * spt(100)
+  const sameTick = r.log.filter(e => (e.type === 'chordOff' || e.type === 'chordOn') && Math.abs(e.time - at) < 1e-9)
+  assert.deepEqual(sameTick.map(e => e.type), ['chordOff', 'chordOn'])
+  assert.deepEqual(sameTick[0].pitches.filter(p => sameTick[1].pitches.includes(p)), [60, 64], 'C4 and E4 released and struck again')
+})
