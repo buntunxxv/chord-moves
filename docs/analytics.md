@@ -25,9 +25,9 @@ on chordmoves.co.uk.
 
 - These are visits, not people: no cookie, stored id or personal data is used,
   so the same person returning tomorrow is a second visit.
-- Only the live site counts. Previews, localhost and automated browsers don't.
-  The older events (upgrade, demo, Rhythm Dice) have no such filter, so they
-  include test runs.
+- Only the live site counts, for every event. Previews, localhost and automated
+  browsers don't. The older events (upgrade, demo, Rhythm Dice) gained this
+  filter on 30 Dec 2026, so their earlier counts include test runs.
 - After a reload the visit isn't counted again, but `first` starts afresh.
 
 ## Pilot report

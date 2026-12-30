@@ -34,7 +34,7 @@ async function visitor({ automated = false } = {}) {
   const page = await ctx.newPage()
   const of = type => events.filter(e => e.event_type === type).map(e => e.meta)
   const open = async (url, referer) => { await page.goto(url, { referer, waitUntil: 'load' }); await page.waitForURL(`${LIVE}/**`); await settle(page, 800) }
-  return { page, of, open, close: () => ctx.close() }
+  return { page, of, open, events, close: () => ctx.close() }
 }
 
 async function videoOneLink() {
@@ -79,6 +79,7 @@ async function liveDemo() {
   await v.page.getByRole('button', { name: 'Play the demo' }).click()
   await v.page.waitForFunction(() => document.querySelector('.demo-page')?.dataset.status === 'ended', null, { timeout: 90000 })
   same('an old address counts once, as the page it leads to', v.of('page_visit').map(m => m.path), ['/chordmoves/demo'])
+  same('a demo played through counts one start and one finish', [v.of('demo_started').length, v.of('demo_completed').length], [1, 1])
   same('the demo building a progression is not a visitor building one', v.of('progression_built'), [])
   await v.close()
 }
@@ -86,7 +87,8 @@ async function liveDemo() {
 async function automated() {
   const v = await visitor({ automated: true })
   await v.open(`${LIVE}/chordmoves${V1}`)
-  same('an automated browser is not counted', v.of('page_visit'), [])
+  await v.open(`${LIVE}/upgrade`)
+  same('an automated browser records no event of any kind', v.events, [])
   await v.close()
 }
 
