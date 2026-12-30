@@ -13,7 +13,7 @@ const YT = { source: 'youtube', campaign: 'pilot', content: 'v1' }
 const { check, failures } = makeReporter()
 const same = (label, got, want) => check(label, JSON.stringify(got) === JSON.stringify(want), `got ${JSON.stringify(got)}`)
 
-const preview = await startPreview(4186)
+const preview = await startPreview(4190)
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
 
 async function visitor({ automated = false } = {}) {
