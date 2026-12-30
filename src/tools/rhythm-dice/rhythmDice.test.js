@@ -575,3 +575,17 @@ test('Perform scores every pass: Repeat keeps scoring after the first bar', () =
   assert.equal(barReadyToScore('readahead', rolled, 1), false, 'bar 2 not rolled yet')
   assert.equal(barReadyToScore('readahead', [['a']], 0), false)
 })
+
+test('the success mark shows only for a bar that sat on the grid', async () => {
+  const { isOnTheGrid } = await import('./scoring.js')
+  const expected = [
+    { time: 0, offbeat: false }, { time: 0.25, offbeat: true },
+    { time: 0.5, offbeat: false }, { time: 0.75, offbeat: true },
+  ]
+  assert.equal(isOnTheGrid(scoreBar(expected, [0, 0.25, 0.5, 0.75])), true)
+  assert.equal(isOnTheGrid(scoreBar(expected, [0, 0.21, 0.5, 0.71])), false, 'offbeats early')
+  assert.equal(isOnTheGrid(scoreBar(expected, [0, 0.25, 0.5])), false, 'a missed note')
+  assert.equal(isOnTheGrid(scoreBar(expected, [0, 0.12, 0.25, 0.5, 0.62, 0.75])), false, 'extra taps')
+  assert.equal(isOnTheGrid(scoreBar(expected, [])), false, 'no taps')
+  assert.equal(isOnTheGrid(scoreBar([], [])), false, 'a silent bar is not a success mark')
+})

@@ -430,3 +430,12 @@ export function nameFeedback(target, picks) {
   lines.push('Which note did you take as the root, and why?')
   return { complete: false, equivalent: false, chosen, lines }
 }
+
+// The line under the shared success mark ("That's it") when the student
+// finished the round themselves: what they did, in the words of the start.
+export function successLine(chord, { start, namedAs = null } = {}) {
+  if (start === 'read') return namedAs ? `${namedAs.name} names the same notes as ${chord.name}.` : `You named ${chord.name} from its notes.`
+  if (start === 'hear') return `You heard ${chord.name}.`
+  if (start === 'sound') return `You built ${chord.name} by ear.`
+  return `You built ${chord.name} from its name.`
+}

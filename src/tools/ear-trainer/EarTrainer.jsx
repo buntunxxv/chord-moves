@@ -3,6 +3,7 @@ import { Note } from 'tonal'
 import ToolShell from '../../app/ToolShell'
 import { useKeysPreview } from '../../shared/audio/useKeysPreview'
 import IntervalKeyboard from './IntervalKeyboard'
+import { SuccessMark } from '../../shared/feedback/SuccessMark'
 import './EarTrainer.css'
 
 const INTERVALS = [
@@ -103,11 +104,15 @@ export default function EarTrainer() {
         </div>
 
         {selected && (
-          <div className={`ear-trainer__feedback ${isCorrect ? 'ear-trainer__feedback--correct' : ''}`} role="status">
-            <div className="ear-trainer__feedback-text">
-              <strong>{isCorrect ? 'That’s it.' : `That was a ${question.answer.label}.`}</strong>
-              <span>{question.notes.join(' → ')} · {question.answer.hint.toLowerCase()}</span>
-            </div>
+          <div className="ear-trainer__feedback" role={isCorrect ? undefined : 'status'}>
+            {isCorrect ? (
+              <SuccessMark size="inline" detail={`${question.answer.label}: ${question.notes.join(' → ')} · ${question.answer.hint.toLowerCase()}`} />
+            ) : (
+              <div className="ear-trainer__feedback-text">
+                <strong>{`That was a ${question.answer.label}.`}</strong>
+                <span>{question.notes.join(' → ')} · {question.answer.hint.toLowerCase()}</span>
+              </div>
+            )}
             <IntervalKeyboard notes={question.notes} />
           </div>
         )}

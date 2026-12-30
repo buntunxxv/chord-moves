@@ -6,9 +6,10 @@ import { PRO_NAME } from '../../app/brand'
 import { logEvent } from '../../analytics/events'
 import { safeStorage } from '../../utils/safeStorage'
 import { BASSES, COLOURS, DIE_NAMES, LEVEL_CHOICES, facesFor, LEVEL_KEYS, changeOneDie, diceFor, displayNote, feedbackStyle, isProChord, needsPro, resolveChord, rollChord } from './faces'
-import { compare, finishReflection, hearFeedback, keyLabel, keySpoken, nameFeedback, nextPrompt, placementFeedback, spelledNotes, submitFeedback } from './answer'
+import { finishReflection, hearFeedback, successLine, keyLabel, keySpoken, nameFeedback, nextPrompt, placementFeedback, spelledNotes, submitFeedback } from './answer'
 import { createChordAudio, selectionVoicing, targetVoicing } from './audio'
 import { KEYS, REASON_MAX, STARTS, makeKept, readKept, readString, write, writeKept } from './storage'
+import { SuccessMark } from '../../shared/feedback/SuccessMark'
 import './ChordDice.css'
 
 // One octave of keys, C to B. Only the note name counts, so one octave is
@@ -209,12 +210,12 @@ export default function ChordDice() {
     setSelected(next)
     if (!adding && bassMark === chroma) setBassMark(null)
     if (adding) audio.playNote(60 + chroma)
-    // From Level 3 the keyboard is neutral until Submit: no words, no
-    // finishing by itself.
+    // Every level finishes only on Submit. From Level 3 the keyboard is
+    // also neutral until then: no words at all.
     if (finished || round.feedback === 'submit') return
+    setSubmitted(null)
     if (adding) setFeedback(placementFeedback(chord, chroma, next, round.start))
     else setFeedback(`You took away ${keyLabel(chroma)}.`)
-    if (compare(chord, next).complete) finish('done')
   }
 
   const submit = () => {
@@ -346,7 +347,8 @@ export default function ChordDice() {
         ? `Build ${chord.name}. Choose all its notes, mark the bass if it isn’t the root, then Submit.`
         : `Build ${chord.name}. Choose all its notes, then Submit.`
     }
-    const next = nextPrompt(chord, selected, round.start)
+    if (submitted) return null
+    const next = nextPrompt(chord, selected, round.start) ?? 'All the notes are there. Submit when you’re ready.'
     if (selected.length === 0) {
       return round.start === 'sound' ? `Listen, then build what you hear. ${next}` : `Build ${chord.name}. ${next}`
     }
@@ -513,8 +515,8 @@ export default function ChordDice() {
           {stage === 'build' && !choosing && (
             <div className="cd-stage__panel cd-build" role="tabpanel" id="cd-panel-build" aria-labelledby="cd-tab-build">
               <div className="cd-feedback" role="status">
-                {!submitMode && feedback && <p className="cd-feedback__line">{feedback}</p>}
-                {submitMode && submitted && !finished && (
+                {!submitMode && feedback && !submitted && <p className="cd-feedback__line">{feedback}</p>}
+                {submitted && !finished && (
                   <>
                     <p className="cd-feedback__label">Your last Submit</p>
                     {submitted.extra && <p className="cd-feedback__line">{submitted.extra}</p>}
@@ -532,7 +534,7 @@ export default function ChordDice() {
                   <span className="cd-long" aria-hidden="true">Hear my chord</span><span className="cd-short" aria-hidden="true">Hear</span>
                 </button>
                 <button type="button" className="cd-btn cd-btn--ghost" disabled={!selected.length || finished}
-                  onClick={() => { setSelected([]); setBassMark(null); setBassMode(false); if (!submitMode) setFeedback('You cleared the keyboard.') }}>Clear</button>
+                  onClick={() => { setSelected([]); setBassMark(null); setBassMode(false); if (!submitMode) { setSubmitted(null); setFeedback('You cleared the keyboard.') } }}>Clear</button>
                 {bassOn && (
                   <button type="button" className={`cd-btn cd-btn--ghost cd-bass-btn${bassMode ? ' is-on' : ''}`} aria-pressed={bassMode}
                     disabled={!chord || finished} onClick={() => setBassMode(m => !m)}
@@ -541,24 +543,22 @@ export default function ChordDice() {
                     <span className="cd-short" aria-hidden="true">{bassMode ? 'Tap…' : 'Bass'}</span>
                   </button>
                 )}
-                {submitMode && (
-                  <button type="button" className="cd-btn cd-btn--submit" disabled={!selected.length || finished} onClick={submit}>Submit</button>
-                )}
+                <button type="button" className="cd-btn cd-btn--submit" disabled={!selected.length || finished} onClick={submit}>Submit</button>
                 <button type="button" className="cd-btn cd-btn--ghost cd-reveal" disabled={!chord || finished} onClick={reveal}>Reveal</button>
               </div>
             </div>
           )}
 
           {stage === 'result' && finished && (
-            <div className="cd-stage__panel cd-result" role="tabpanel" id="cd-panel-result" aria-labelledby="cd-tab-result">
+            <div className={`cd-stage__panel cd-result${status === 'done' ? ' cd-result--done' : ''}`} role="tabpanel" id="cd-panel-result" aria-labelledby="cd-tab-result">
               <div className="cd-result__answer">
+                {status === 'done' && <SuccessMark className="cd-success" detail={successLine(chord, { start: round.start, namedAs: answered?.equivalent ? answered.chosen : null })} />}
                 <p className="cd-result__name">{chord.name}</p>
                 <p className="cd-result__notes">{spelledNotes(chord)}</p>
               </div>
               <p className="cd-result__meta">
                 <span>{startedFrom}</span>
                 {LISTENING.has(round.start) && <span>{times(replays)}</span>}
-                {answered?.equivalent && <span>You named it {answered.chosen.name}: the same notes</span>}
                 {status === 'revealed' && <span className="cd-flag">Revealed</span>}
                 {chord.bass.degree !== 'root' && <span>{displayNote(chord.bass.note)} in the bass</span>}
                 {round.changedFrom && <span>Changed {DIE_NAMES[round.changedFrom.die]} from {round.changedFrom.chord.name}</span>}

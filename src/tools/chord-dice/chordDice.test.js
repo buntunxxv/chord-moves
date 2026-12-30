@@ -851,3 +851,15 @@ test('kept chords from Hear it and Name it', () => {
   assert.equal(r.replays, 0)
   assert.equal(parseKept(JSON.stringify([h, r])).length, 2)
 })
+
+test('success line: says what the student did, in the words of the start', async () => {
+  const { successLine } = await import('./answer.js')
+  const cm7 = resolveChord({ root: 'C', quality: 'minor', colour: '7', bass: 'root' })
+  assert.equal(successLine(cm7, { start: 'name' }), 'You built Cm7 from its name.')
+  assert.equal(successLine(cm7, { start: 'sound' }), 'You built Cm7 by ear.')
+  assert.equal(successLine(cm7, { start: 'hear' }), 'You heard Cm7.')
+  assert.equal(successLine(cm7, { start: 'read' }), 'You named Cm7 from its notes.')
+  const caug = resolveChord({ root: 'C', quality: 'aug', colour: 'none', bass: 'root' })
+  const eaug = resolveChord({ root: 'E', quality: 'aug', colour: 'none', bass: 'root' })
+  assert.equal(successLine(caug, { start: 'read', namedAs: eaug }), 'Eaug names the same notes as Caug.')
+})

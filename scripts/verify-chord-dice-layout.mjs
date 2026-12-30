@@ -361,8 +361,9 @@ try {
     await page.getByLabel('Root', { exact: true }).selectOption('E')
     await page.getByLabel('Quality', { exact: true }).selectOption('aug')
     await page.getByRole('button', { name: 'Submit' }).click()
-    const same = await page.locator('.cd-result').innerText()
-    check(`${name}: Eaug for Caug counts, and says so`, same.includes('Caug') && same.includes('You named it Eaug: the same notes'), same)
+    // textContent: on short stages the line is in the page for screen readers but the mark shows only its check.
+    const same = await page.locator('.cd-result').textContent()
+    check(`${name}: Eaug for Caug counts, and says so`, same.includes('Caug') && same.includes('Eaug names the same notes as Caug.'), same)
     await verify(page, `${name}: Name it Result, same notes`, `${slug}-read-result`)
     await pickStart(page, 'name')
 
