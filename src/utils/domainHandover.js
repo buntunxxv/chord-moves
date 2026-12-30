@@ -23,6 +23,7 @@
 //   always lived on tools.kyndalearning.co.uk.
 
 import { LEGACY_CHORD_MOVES_HOSTS, TOOLS_ORIGIN, currentPathFor } from '../app/sites.js'
+import { keepSource } from '../analytics/visits.js'
 
 export const CANONICAL_ORIGIN = TOOLS_ORIGIN
 export const LEGACY_HOSTS = LEGACY_CHORD_MOVES_HOSTS
@@ -116,7 +117,8 @@ export function runDomainHandover(win, storage) {
       prefer = local.getItem(HANDED_OVER_KEY) === null
       local.setItem(HANDED_OVER_KEY, new Date().toISOString())
     } catch { /* storage blocked: move without data */ }
-    location.replace(buildHandoverUrl(location, state, { prefer }))
+    const search = keepSource(location.search, win.document?.referrer)
+    location.replace(buildHandoverUrl({ pathname: location.pathname, search }, state, { prefer }))
     return true
   }
   const handover = readHandover(location.hash)

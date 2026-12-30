@@ -133,3 +133,14 @@ test('link previews and canonical point at the canonical domain', async () => {
     for (const u of urls) assert.ok(u.startsWith(CANONICAL_ORIGIN + '/'), `${u} is not on ${CANONICAL_ORIGIN}`)
   }
 })
+
+test('the old host passes on where the visitor came from', () => {
+  const go = (url, referrer) => {
+    const win = { ...fakeWindow(url, memoryStorage()), document: { referrer } }
+    runDomainHandover(win, memoryStorage())
+    return win.calls.replace
+  }
+  assert.equal(go('https://www.chordmoves.co.uk/', 'https://www.youtube.com/'), `${CANONICAL_ORIGIN}/chordmoves?utm_source=youtube`)
+  assert.equal(go('https://www.chordmoves.co.uk/?utm_source=youtube&utm_content=v1', 'https://www.google.com/'), `${CANONICAL_ORIGIN}/chordmoves?utm_source=youtube&utm_content=v1`)
+  assert.equal(go('https://www.chordmoves.co.uk/', ''), `${CANONICAL_ORIGIN}/chordmoves`)
+})

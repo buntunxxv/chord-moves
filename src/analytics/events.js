@@ -1,4 +1,6 @@
 import { supabase } from '../supabase'
+import { inSandbox } from '../utils/safeStorage'
+import { createVisitTracker, isCounted, readSource } from './visits'
 
 // Fire-and-forget event log — never blocks or throws into the UI
 export function logEvent(eventType, meta = {}) {
@@ -7,3 +9,12 @@ export function logEvent(eventType, meta = {}) {
     () => {}
   )
 }
+
+// Page visits and progressions built (see visits.js). The live demo plays
+// itself on a sandboxed store, so what it builds is not counted.
+export const visits = createVisitTracker({
+  log: logEvent,
+  enabled: () => isCounted(window) && !inSandbox(),
+  source: readSource(window.location.search, document.referrer),
+  reloaded: performance.getEntriesByType?.('navigation')[0]?.type === 'reload',
+})

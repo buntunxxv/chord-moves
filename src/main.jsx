@@ -8,6 +8,7 @@ import { safeStorage, startSandbox } from './utils/safeStorage.js'
 import { runDomainHandover } from './utils/domainHandover.js'
 import { CHORD_MOVES_PATH, DEMO_PATH, UPGRADE_PATH } from './app/sites.js'
 import RouteMeta from './app/RouteMeta.jsx'
+import VisitLog from './app/VisitLog.jsx'
 import { shareProLogin } from './app/proLogin.js'
 import { DEMO_FRAME_PARAM, demoSeed } from './demo/demoFrameSeed.js'
 import { MELODY_MOVES_PATH } from './app/releaseState.js'
@@ -64,6 +65,7 @@ else if (!leaving) ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>
       <RouteMeta />
+      <VisitLog />
       <Suspense fallback={<div className="route-loading" role="status">Loading…</div>}>
         <Routes>
           <Route path="/" element={<ToolHome />} />
