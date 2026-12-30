@@ -12,7 +12,8 @@ export const DEMO_CHAIN = ['Am7', 'Dm7', 'G7']
 
 // Serves dist/ (needs `npm run build`) until stop() is called.
 export async function startPreview(port) {
-  const server = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: 'ignore' })
+  // Vite itself, not through npx: killing npx leaves the server running.
+  const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: 'ignore' })
   const base = `http://localhost:${port}`
   for (let i = 0; i < 50; i++) {
     if (await fetch(base).then(r => r.ok, () => false)) break

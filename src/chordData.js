@@ -542,7 +542,7 @@ export const LABEL_COLORS_DARK = {
 
 export const LABEL_EXPLANATIONS = {
   "Familiar":       "A natural next step that stays close to home — an easy, expected move.",
-  "Opens out":      "Steps outside the immediate key, widening the harmonic colour.",
+  "Opens out":      "Moves away from home and gives the progression more room.",
   "Moves forward":  "Pushes the progression toward a new centre, creating a sense of motion.",
   "Tension":        "Builds tension that wants to resolve, adding a pull forward.",
   "Darker":         "Shifts to a minor colour, giving the progression a more introspective feel.",

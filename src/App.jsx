@@ -30,6 +30,7 @@ import { clearProLoginFor } from './app/proLogin'
 import { PRO_NAME } from './app/brand'
 import { useDismissOnOutsidePress } from './hooks/useDismiss'
 import { safeStorage } from './utils/safeStorage'
+import { visits } from './analytics/events'
 import './App.css'
 
 const PROGRESSION_LIMIT = 4
@@ -431,6 +432,7 @@ export default function App({ demo = false }) {
       : progression.length
     const entry = { chord, notes, guitarPositionIndex: entryGuitarPositionIndex, keysPositionIndex: entryKeysPositionIndex, ...(frets ? { frets } : {}) }
     setProgression(prev => [...prev.slice(0, insertAt), entry, ...prev.slice(insertAt)])
+    visits.progression(progression.length, progression.length + 1, 'chords')
     // The freshly-inserted chord becomes the new tapped position, so adding
     // several suggestions in a row while exploring from a middle chip keeps
     // extending forward from there instead of stacking in reverse order.
@@ -475,6 +477,7 @@ export default function App({ demo = false }) {
       ...prev.slice(insertAt),
     ])
     setTappedChordIndex(insertAt + allowed.length - 1)
+    visits.progression(progression.length, progression.length + allowed.length, 'import')
   }
 
   function clearProgression() {
@@ -525,6 +528,7 @@ export default function App({ demo = false }) {
     armLoadUndo({ progression, activeTemplate, tappedChordIndex })
     setProgression(entries)
     setActiveTemplate({ name: template.name, description: template.description })
+    visits.progression(0, entries.length, 'template') // replaces whatever was there
     // Same "last chord added becomes selected" rule every other add path
     // (single chord, suggestion, reverse-lookup, MIDI range import) already
     // follows -- a template load is a bulk add, not a reason to leave the
